@@ -2,4 +2,16 @@
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'InvestigationTests'">
     <BaseIntermediateOutputPath>obj/investigation/</BaseIntermediateOutputPath>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'ContainerRuntimeTests'">
+    <BaseIntermediateOutputPath>obj/container/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'ChatTests'">
+    <BaseIntermediateOutputPath>obj/chat/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'ChatContextTests'">
+    <BaseIntermediateOutputPath>obj/chat-context/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'ChatWorkspaceTests'">
+    <BaseIntermediateOutputPath>obj/workspaces/</BaseIntermediateOutputPath>
+  </PropertyGroup>
 </Project>

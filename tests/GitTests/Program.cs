@@ -24,7 +24,13 @@ try {
     await git.CommitAsync(await State(repo), "initial\n\n日本語 message");
     var nested = Path.Combine(repo, "nested"); Directory.CreateDirectory(nested);
     state = await State(nested);
-    Check(Path.GetFullPath(state.Root) == repo && state.HasHead && state.Changes.Count == 0, "Detect root from nested workspace");
+    Check(string.Equals(Path.GetFullPath(state.Root), repo, StringComparison.OrdinalIgnoreCase) && state.HasHead && state.Changes.Count == 0,
+        $"Detect root from nested workspace: root={state.Root}, expected={repo}, hasHead={state.HasHead}, changes={state.Changes.Count}");
+    Check(await git.ReadAsync(nested, restrictToWorkspace: true) == null, "Container workspace must not discover a host parent repository");
+    Check(await git.ReadAsync(repo, restrictToWorkspace: true) != null, "Container workspace must support its own repository");
+    await File.WriteAllTextAsync(Path.Combine(nested, ".git"), "gitdir: " + Path.Combine(repo, ".git"));
+    Check(await git.ReadAsync(nested, restrictToWorkspace: true) == null, "Container Git metadata must not redirect outside the workspace");
+    File.Delete(Path.Combine(nested, ".git"));
     await git.CreateBranchAsync(state, "feature/test");
     state = await State(repo); Check(state.Branch == "feature/test", "Create and switch");
     await git.SwitchAsync(state, state.Branches.Single(branch => branch.Name == "main"));

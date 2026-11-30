@@ -253,9 +253,10 @@ public sealed partial class MainWindow
     {
         RefreshGitContext();
         var workspace = currentChat?.Workspace ?? "";
+        var workspaceInfo = currentChat == null ? null : WorkspaceFor(currentChat);
         var visibility = string.IsNullOrWhiteSpace(workspace) ? Visibility.Collapsed : Visibility.Visible;
         ExplorerPane.Visibility = visibility;
-        ExplorerPane.SetWorkspace(workspace);
+        ExplorerPane.SetWorkspace(workspace, workspaceInfo?.IsContainer == true ? workspaceInfo.Name : null);
         UpdateHistoryLayout();
     }
 }

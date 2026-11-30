@@ -39,7 +39,7 @@ public sealed class GeminiChatClient(HttpClient client, string url, string authM
         }
         for (int turn = 0; turn < 32; turn++)
         {
-            JsonObject request = new() { ["contents"] = contents.DeepClone(), ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray { new JsonObject { ["text"] = ChatEnvironment.DisplayLanguage() + "\n" + runtimeEnvironment + "\nReply in the user's language. Use tools when needed; never pretend to access files. When command output may be long, filter it or select the relevant range in the command to reduce token use. Workspace: " + session.Workspace } } }, ["tools"] = new JsonArray { new JsonObject { ["functionDeclarations"] = declarations.DeepClone() } } };
+            JsonObject request = new() { ["contents"] = contents.DeepClone(), ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray { new JsonObject { ["text"] = ChatEnvironment.DisplayLanguage() + "\n" + runtimeEnvironment + "\nReply in the user's language. Use tools when needed; never pretend to access files. When command output may be long, filter it or select the relevant range in the command to reduce token use. Workspace: " + tools.WorkspaceDescription } } }, ["tools"] = new JsonArray { new JsonObject { ["functionDeclarations"] = declarations.DeepClone() } } };
             if (!allowTools) request.Remove("tools");
             request["generationConfig"] = new JsonObject { ["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = thinkingLevel, ["includeThoughts"] = true } };
             using HttpRequestMessage httpRequest = new(HttpMethod.Post, url) { Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json") };

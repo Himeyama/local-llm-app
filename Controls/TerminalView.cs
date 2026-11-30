@@ -27,6 +27,8 @@ internal sealed class TerminalView : Grid, IDisposable
     private bool changingTabs;
     private bool disposed;
     public string Directory { get; }
+    private readonly string? shellExecutable;
+    private readonly IReadOnlyList<string>? shellArguments;
     public bool IsFaulted { get; private set; }
     public event Action<string>? Failed;
 
@@ -40,9 +42,13 @@ internal sealed class TerminalView : Grid, IDisposable
         public bool Ready, Closed;
     }
 
-    public TerminalView(string directory)
+    public TerminalView(string directory, string? containerExecutable = null, string? containerName = null)
     {
         Directory = Path.GetFullPath(directory);
+        if (containerExecutable != null && containerName != null) {
+            shellExecutable = containerExecutable;
+            shellArguments = ["exec", "-it", "--workdir", "/workspace", containerName, "/bin/bash", "--noprofile", "--norc", "-i"];
+        }
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         SetRow(browser, 1);
@@ -95,7 +101,7 @@ internal sealed class TerminalView : Grid, IDisposable
     {
         if (disposed) return;
         var id = (++nextTabId).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var item = new TabViewItem { Header = "PowerShell", Tag = id, IsClosable = true, IconSource = new FontIconSource { Glyph = "\uE756" } };
+        var item = new TabViewItem { Header = shellExecutable == null ? "PowerShell" : "コンテナ", Tag = id, IsClosable = true, IconSource = new FontIconSource { Glyph = "\uE756" } };
         changingTabs = true;
         tabView.TabItems.Add(item); tabView.SelectedItem = item;
         changingTabs = false;
@@ -196,13 +202,13 @@ internal sealed class TerminalView : Grid, IDisposable
         var tab = new TabSession(columns, rows);
         tabs.Add(tabId, tab);
         PowerShellConsole created;
-        try { created = await Task.Run(() => new PowerShellConsole(Directory, columns, rows, bytes => WriteOutputAsync(tabId, tab, bytes))); }
+        try { created = await Task.Run(() => new PowerShellConsole(Directory, columns, rows, bytes => WriteOutputAsync(tabId, tab, bytes), shellExecutable, shellArguments)); }
         catch when (disposed || tab.Closed) { return; }
         if (disposed || tab.Closed) { created.Dispose(); return; }
         tab.Shell = created;
         created.Resize(tab.Columns, tab.Rows);
         created.Exited += code => DispatcherQueue.TryEnqueue(() => {
-            if (!disposed && !tab.Closed) Post(new { type = "status", tabId, text = $"\r\n[PowerShell 終了: {code} — 新しいタブを開いてください]\r\n" });
+            if (!disposed && !tab.Closed) Post(new { type = "status", tabId, text = $"\r\n[ターミナル終了: {code} — 新しいタブを開いてください]\r\n" });
         });
         while (!tab.Closed && tab.PendingInput.TryDequeue(out var input)) await created.SendAsync(input);
         tab.PendingCharacters = 0; tab.Ready = true;

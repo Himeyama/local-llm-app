@@ -103,6 +103,11 @@ try
     Assert((await tools.ExecuteAsync("search_files", Args("{\"query\":\"world\"}"), default)).Contains("a.txt:2"), "Content search lost line number");
     var edit = await tools.ExecuteAsync("edit_file", Args("{\"path\":\"notes/a.txt\",\"old_text\":\"world\",\"new_text\":\"世界\"}"), default);
     Assert(File.ReadAllText(Path.Combine(root, "notes/a.txt")) == "こんにちは\n世界", "Edit failed");
+    var containerTools = new ChatTools(root, false, true, Path.Combine(root, "chat-backups"), allowCommands: true, containerExecutable: "podman.exe", containerId: Guid.NewGuid().ToString("N"));
+    Assert(containerTools.WorkspaceDescription == "/workspace", "Container workspace must be described with its Linux path");
+    Assert((await containerTools.ExecuteAsync("read_file", Args("{\"path\":\"/workspace/notes/a.txt\"}"), default)).Contains("こんにちは"), "Container absolute paths must map to the shared workspace");
+    await Reject(() => containerTools.ExecuteAsync("read_file", Args("{\"path\":\"/workspace/../outside.txt\"}"), default), "Container paths may not escape the workspace");
+    Assert(containerTools.Definitions().ToJsonString().Contains("POSIX shell"), "Container commands must describe the Linux shell");
     var backup = edit.Split('\n')[1]["元ファイル: ".Length..];
     Assert(File.ReadAllText(backup) == "こんにちは\nworld", "Backup failed");
     File.Delete(backup);

@@ -19,6 +19,7 @@ public sealed partial class WorkspaceExplorerView : Grid
     private TextBlock status => ExplorerStatus;
     private readonly HashSet<TreeViewNode> loading = new();
     private string workspace = "";
+    private string workspaceDisplayName = "";
     private int version;
 
     public WorkspaceExplorerView()
@@ -82,11 +83,13 @@ public sealed partial class WorkspaceExplorerView : Grid
             throw new NotSupportedException();
     }
 
-    public void SetWorkspace(string path)
+    public void SetWorkspace(string path, string? displayName = null)
     {
         path = string.IsNullOrWhiteSpace(path) ? "" : path;
-        if (string.Equals(workspace, path, StringComparison.OrdinalIgnoreCase)) return;
+        displayName = displayName?.Trim() ?? "";
+        if (string.Equals(workspace, path, StringComparison.OrdinalIgnoreCase) && workspaceDisplayName == displayName) return;
         workspace = path;
+        workspaceDisplayName = displayName;
         ToolTipService.SetToolTip(this, workspace);
         _ = ReloadAsync();
     }
@@ -119,7 +122,7 @@ public sealed partial class WorkspaceExplorerView : Grid
                 if (await Task.Run(() => Directory.Exists(selectedPath))) expanded.Add(selectedPath);
                 if (revision != version) return;
             }
-            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+            var name = workspaceDisplayName.Length > 0 ? workspaceDisplayName : Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             var root = CreateNode(new WorkspaceEntry(name.Length == 0 ? path : name, path, true, false));
             tree.RootNodes.Add(root);
             await LoadNodeAsync(root, revision);

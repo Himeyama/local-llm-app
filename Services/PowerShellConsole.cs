@@ -23,7 +23,7 @@ internal sealed class PowerShellConsole : IDisposable
     public string Directory { get; }
     private sealed record Input(byte[]? Data, short Columns = 0, short Rows = 0);
 
-    public PowerShellConsole(string directory, int columns, int rows, Func<byte[], Task> output)
+    public PowerShellConsole(string directory, int columns, int rows, Func<byte[], Task> output, string? executable = null, IReadOnlyList<string>? arguments = null)
     {
         Directory = Path.GetFullPath(directory);
         this.output = output;
@@ -49,7 +49,10 @@ internal sealed class PowerShellConsole : IDisposable
             var limits = new JobLimits { Basic = new BasicLimits { LimitFlags = 0x2000 } };
             Check(SetInformationJobObject(childJob, 9, ref limits, (uint)Marshal.SizeOf<JobLimits>()));
             // Suspend until our kill-on-close job owns the entire child tree.
-            Check(CreateProcess(ProcessRunner.PowerShell, new StringBuilder($"\"{ProcessRunner.PowerShell}\" -NoLogo -NoProfile"),
+            string program = executable ?? ProcessRunner.PowerShell;
+            IReadOnlyList<string> commandArguments = arguments ?? ["-NoLogo", "-NoProfile"];
+            string commandLine = string.Join(" ", new[] { program }.Concat(commandArguments).Select(QuoteArgument));
+            Check(CreateProcess(program, new StringBuilder(commandLine),
                 IntPtr.Zero, IntPtr.Zero, false, 0x00080004, IntPtr.Zero, Directory, ref startup, out var created));
             child = new SafeFileHandle(created.Process, true);
             using (var thread = new SafeFileHandle(created.Thread, true)) {
@@ -76,6 +79,21 @@ internal sealed class PowerShellConsole : IDisposable
             if (attributesInitialized) DeleteProcThreadAttributeList(attributes);
             if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes);
         }
+    }
+
+    // CommandLineToArgvW escaping, including trailing backslashes before a quote.
+    private static string QuoteArgument(string argument)
+    {
+        StringBuilder result = new("\"");
+        int slashes = 0;
+        foreach (char c in argument) {
+            if (c == '\\') { slashes++; continue; }
+            if (c == '"') { result.Append('\\', slashes * 2 + 1); result.Append(c); }
+            else { result.Append('\\', slashes); result.Append(c); }
+            slashes = 0;
+        }
+        result.Append('\\', slashes * 2); result.Append('"');
+        return result.ToString();
     }
 
     public ValueTask SendAsync(string data) => inputQueue.Writer.WriteAsync(new Input(Encoding.UTF8.GetBytes(data)));

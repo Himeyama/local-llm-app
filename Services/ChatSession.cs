@@ -98,6 +98,12 @@ public sealed class ChatWorkspace
     public string Directory { get; set; } = "";
     public string DisplayName { get; set; } = "";
     public bool IsDefault { get; set; }
+    // Empty for a local workspace. The engine is persisted so a later change in
+    // installed tools does not redirect an existing container to another engine.
+    public string ContainerEngine { get; set; } = "";
+    public string ContainerId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsContainer => !string.IsNullOrWhiteSpace(ContainerId);
     public bool Expanded { get; set; } = true;
     public string Name => !string.IsNullOrWhiteSpace(DisplayName) ? DisplayName : Path.GetFileName(Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) is { Length: > 0 } name ? name : Directory;
     public override string ToString() => Name;

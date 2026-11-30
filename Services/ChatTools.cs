@@ -5,9 +5,13 @@ using System.Text.RegularExpressions;
 
 namespace LocalLlm.Gui.Services;
 
-public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites, string? backupDirectory = null, bool allowCommands = false, Func<JsonObject, CancellationToken, Task<string>>? browserTool = null)
+public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites, string? backupDirectory = null, bool allowCommands = false, Func<JsonObject, CancellationToken, Task<string>>? browserTool = null, string? containerExecutable = null, string? containerId = null)
 {
-    public Task<string> RuntimeEnvironmentAsync(CancellationToken ct) => ChatCommandExecution.RuntimeEnvironmentAsync(allowCommands, ct);
+    private bool IsContainer => containerExecutable != null && containerId != null;
+    public string WorkspaceDescription => IsContainer ? "/workspace" : workspace;
+    public Task<string> RuntimeEnvironmentAsync(CancellationToken ct) => IsContainer
+        ? Task.FromResult("Linux container workspace: /workspace. execute_command runs /bin/sh inside the container with internet access; use POSIX shell commands and /workspace paths. File tools operate on the same workspace. " + (allowCommands ? "Commands are enabled." : "Commands are disabled."))
+        : ChatCommandExecution.RuntimeEnvironmentAsync(allowCommands, ct);
     private const int FileLimit = 1024 * 1024;
     private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
         { ".git", ".venv", ".venv-screenshot", ".uv-cache", "node_modules", "bin", "obj", "models", "wan_models", "runtime", "openwebui", "publish", ".aws", ".ssh" };
@@ -36,6 +40,10 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
         if (allowCommands)
         {
             Add("execute_command", "Run a non-interactive Windows PowerShell command from the selected workspace, including Python or Node.js scripts and file edits when needed. Returns stdout, stderr, exit_code and timed_out. Each output stream is limited to 20,000 characters and marked if truncated. Default timeout is 60 seconds; cancellation and timeout stop the process tree. Commands run with the app's user permissions, without a filesystem or network sandbox; file-tool restrictions and backups do not apply. Do not launch detached background processes or interactive windows.", ("command", "PowerShell command or multiline script, up to 8,000 characters"));
+            if (IsContainer) {
+                tools.Last()!["function"]!["description"] = "Run a non-interactive POSIX shell command inside the Linux container, starting in /workspace. Internet access is available. Returns stdout, stderr, exit_code and timed_out. Output is limited to 20,000 characters per stream. File-tool backups do not apply to commands.";
+                tools.Last()!["function"]!["parameters"]!["properties"]!["command"]!["description"] = "POSIX shell command or multiline script, up to 8,000 characters";
+            }
             var properties = tools.Last()!["function"]!["parameters"]!["properties"]!;
             properties["working_directory"] = new JsonObject { ["type"] = "string", ["description"] = "Optional workspace-relative or absolute working directory within the workspace; defaults to '.'" };
             properties["timeout_seconds"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 1800, ["description"] = "Optional timeout in seconds; defaults to 60" };
@@ -54,6 +62,8 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
 
     private string ResolvePath(string relative, bool allowWorkspaceRoot)
     {
+        if (IsContainer && (relative == "/workspace" || relative.StartsWith("/workspace/", StringComparison.Ordinal)))
+            relative = relative.Length == "/workspace".Length ? "." : relative[("/workspace/".Length)..];
         if (string.IsNullOrWhiteSpace(workspace) || !Directory.Exists(workspace)) throw new IOException("作業フォルダーを選択してください。");
         if (string.IsNullOrWhiteSpace(relative) || (Path.IsPathRooted(relative) && !Path.IsPathFullyQualified(relative))) throw new IOException("相対パスまたは完全な絶対パスを指定してください。");
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
@@ -88,7 +98,7 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
             if (Excluded.Contains(name) || name.Equals("chat-backups", StringComparison.OrdinalIgnoreCase)) continue;
             var attributes = File.GetAttributes(entry);
             if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
-            entries.Add((name, Path.GetRelativePath(workspace, entry), (attributes & FileAttributes.Directory) != 0 ? "directory" : "file"));
+            entries.Add((name, DisplayPath(Path.GetRelativePath(workspace, entry)), (attributes & FileAttributes.Directory) != 0 ? "directory" : "file"));
         }
         var page = new JsonArray();
         foreach (var entry in entries.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Name, StringComparer.Ordinal).Skip(offset).Take(200))
@@ -96,9 +106,11 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
             ct.ThrowIfCancellationRequested();
             page.Add(new JsonObject { ["name"] = entry.Name, ["path"] = entry.Path, ["type"] = entry.Type });
         }
-        return new JsonObject { ["path"] = Path.GetRelativePath(workspace, folder), ["entries"] = page,
+        return new JsonObject { ["path"] = DisplayPath(Path.GetRelativePath(workspace, folder)), ["entries"] = page,
             ["total_entries"] = entries.Count, ["next_offset"] = offset < entries.Count - page.Count ? JsonValue.Create(offset + page.Count) : null }.ToJsonString();
     }
+
+    private string DisplayPath(string path) => IsContainer ? path.Replace('\\', '/') : path;
 
     private static async Task<string> ReadText(string path, CancellationToken ct)
     {
@@ -141,7 +153,7 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
                 try { attributes = File.GetAttributes(entry); } catch (IOException) { continue; }
                 if ((attributes & FileAttributes.ReparsePoint) != 0 || Excluded.Contains(Path.GetFileName(entry)) || Path.GetFileName(entry) == "chat-backups") continue;
                 if ((attributes & FileAttributes.Directory) != 0) { queue.Enqueue(entry); continue; }
-                var relative = Path.GetRelativePath(workspace, entry);
+                var relative = DisplayPath(Path.GetRelativePath(workspace, entry));
                 if (relative.Contains(query, StringComparison.OrdinalIgnoreCase)) { results.AppendLine(relative); matches++; }
                 if (query.Length == 0) continue;
                 try
@@ -175,7 +187,7 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
         var temporary = Path.Combine(Path.GetDirectoryName(path)!, ".chat-" + Guid.NewGuid().ToString("N") + ".tmp");
         try { await File.WriteAllTextAsync(temporary, text, new UTF8Encoding(false), ct); File.Move(temporary, path, true); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
-        return $"保存しました: {Path.GetRelativePath(workspace, path)}" + (backup == null ? "" : $"\n元ファイル: {backup}");
+        return $"保存しました: {DisplayPath(Path.GetRelativePath(workspace, path))}" + (backup == null ? "" : IsContainer ? "\n元ファイルのバックアップを保存しました。" : $"\n元ファイル: {backup}");
     }
 
     public async Task<string> ExecuteAsync(string name, JsonObject args, CancellationToken ct)
@@ -188,7 +200,9 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
             case "execute_command" when allowCommands:
                 var directory = ResolvePath(args["working_directory"]?.GetValue<string>() ?? ".", allowWorkspaceRoot: true);
                 if (!Directory.Exists(directory)) throw new IOException("指定されたディレクトリが存在しません。");
-                return await ChatCommandExecution.RunAsync(Get("command"), directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct);
+                return IsContainer
+                    ? await ChatCommandExecution.RunContainerAsync(new ContainerRuntime(containerExecutable!), containerId!, Get("command"), workspace, directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct)
+                    : await ChatCommandExecution.RunAsync(Get("command"), directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct);
             case "list_directory": return ListDirectory(Get("path"), args["offset"]?.GetValue<int>() ?? 0, ct);
             case "search_files": return await Search(Get("query"), ct);
             case "read_file": return await ReadFile(ResolvePath(Get("path")), args["read_all"]?.GetValue<bool>() ?? false, ct);

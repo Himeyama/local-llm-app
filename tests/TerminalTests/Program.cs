@@ -44,6 +44,39 @@ try {
 }
 finally { shell.Dispose(); }
 
+if (args.Contains("--container")) {
+    int engineIndex = Array.IndexOf(args, "--engine");
+    ContainerRuntime runtime = engineIndex >= 0 && engineIndex + 1 < args.Length
+        ? new ContainerRuntime(Path.GetFullPath(args[engineIndex + 1]))
+        : ContainerRuntime.Detect() ?? throw new Exception("No container runtime found");
+    string id = Guid.NewGuid().ToString("N");
+    string directory = ContainerRuntime.WorkspaceDirectory(id);
+    bool created = false;
+    try {
+        await runtime.CreateAsync(id, CancellationToken.None); created = true;
+        await runtime.StartAsync(id, CancellationToken.None);
+        lock (gate) captured.Clear();
+        using PowerShellConsole containerShell = new(directory, 100, 24, bytes => {
+            lock (gate) captured.Append(Encoding.UTF8.GetString(bytes));
+            return Task.CompletedTask;
+        }, runtime.Executable, ["exec", "-it", "--workdir", "/workspace", ContainerRuntime.ContainerName(id), "/bin/bash", "--noprofile", "--norc", "-i"]);
+        await containerShell.SendAsync("printf 'CONTAINER_%s\\n' OK; pwd; echo from-terminal > terminal.txt\r");
+        await WaitFor("CONTAINER_OK", TimeSpan.FromSeconds(30));
+        await WaitFor("/workspace", TimeSpan.FromSeconds(30));
+        DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!File.Exists(Path.Combine(directory, "terminal.txt")) && DateTime.UtcNow < deadline) await Task.Delay(50);
+        if (!File.Exists(Path.Combine(directory, "terminal.txt"))) throw new Exception("Container terminal did not write to shared workspace");
+        File.WriteAllText(Path.Combine(directory, "completion-proof.txt"), "TAB_COMPLETION_OK\n");
+        await containerShell.SendAsync("cat completion-pro\t\r");
+        await WaitFor("TAB_COMPLETION_OK", TimeSpan.FromSeconds(15));
+        Console.WriteLine("PASS: interactive container terminal, shared workspace and Tab completion");
+    }
+    finally {
+        if (created) await runtime.RemoveAsync(id, CancellationToken.None);
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+    }
+}
+
 async Task WaitFor(string expected, TimeSpan? timeout = null)
 {
     var until = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(15));

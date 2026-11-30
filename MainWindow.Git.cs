@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, string> gitDrafts = new(StringComparer.OrdinalIgnoreCase);
     private GitSnapshot? gitSnapshot;
     private string gitWorkspace = "", gitError = "";
+    private bool gitRestrictToWorkspace;
     private bool gitBusy;
     private readonly SemaphoreSlim gitReadGate = new(1, 1);
     private long gitRevision;
@@ -112,8 +113,9 @@ public sealed partial class MainWindow
     private void RefreshGitContext()
     {
         var workspace = currentChat?.Workspace ?? "";
-        if (!string.Equals(workspace, gitWorkspace, StringComparison.OrdinalIgnoreCase)) {
-            gitWorkspace = workspace; gitContext++; gitSnapshot = null; gitError = "";
+        bool restrictToWorkspace = currentChat != null && WorkspaceFor(currentChat).IsContainer;
+        if (!string.Equals(workspace, gitWorkspace, StringComparison.OrdinalIgnoreCase) || restrictToWorkspace != gitRestrictToWorkspace) {
+            gitWorkspace = workspace; gitRestrictToWorkspace = restrictToWorkspace; gitContext++; gitSnapshot = null; gitError = "";
             gitMessage.Text = ""; SetGitOperationMessage("");
             UpdateGitView(); _ = RefreshGitAsync();
         }
@@ -128,9 +130,9 @@ public sealed partial class MainWindow
         if (!afterOperation && gitReadGate.CurrentCount == 0) return;
         try { await gitReadGate.WaitAsync(gitLifetime.Token); }
         catch (OperationCanceledException) { return; }
-        var context = gitContext; var workspace = gitWorkspace; var revision = gitRevision;
+        var context = gitContext; var workspace = gitWorkspace; var revision = gitRevision; bool restrictToWorkspace = gitRestrictToWorkspace;
         try {
-            var state = await git.ReadAsync(workspace, gitLifetime.Token);
+            var state = await git.ReadAsync(workspace, gitLifetime.Token, restrictToWorkspace);
             if (closing || context != gitContext || revision != gitRevision) return;
             var oldRoot = gitSnapshot?.Root;
             gitSnapshot = state; gitError = "";

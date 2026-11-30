@@ -58,10 +58,12 @@ test('terminal delegates tab controls to WinUI and retains buffers, saved font s
     await page.keyboard.press('Enter');
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Control+c');
+    await page.keyboard.press('Tab');
     const input = await page.evaluate(() => window.messages.filter(message => message.type === 'input').map(message => message.data).join(''));
     assert.match(input, /Get-Location\r/);
     assert.ok(input.includes('\x1b[A'));
     assert.ok(input.includes('\x03'));
+    assert.ok(input.includes('\t'), 'Tab is sent to the shell for completion');
     const row = page.locator('.terminal-screen.active .xterm-rows > div').first();
     const originalHeight = await row.evaluate(element => element.getBoundingClientRect().height);
     await page.keyboard.press('Control+;');

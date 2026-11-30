@@ -69,6 +69,90 @@ internal static class ChatCommandExecution
         });
     }
 
+    public static async Task<string> RunContainerAsync(ContainerRuntime runtime, string containerId, string command,
+        string hostWorkspace, string hostDirectory, int timeoutSeconds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(command) || command.Length > 8000) throw new ArgumentException("command は 1～8,000 文字で指定してください。");
+        if (timeoutSeconds is < 1 or > 1800) throw new ArgumentException("timeout_seconds は 1～1,800 秒で指定してください。");
+        string relative = Path.GetRelativePath(hostWorkspace, hostDirectory).Replace('\\', '/');
+        string directory = relative == "." ? "/workspace" : "/workspace/" + relative;
+        // The supervisor and watchdog use only Fedora's base tools. The command
+        // gets its own process group so timeout or stdin EOF kills its children.
+        const string supervisor = """
+setsid /bin/sh -c "$1" </dev/null &
+child=$!
+( IFS= read -r -n 1 ignored || kill -KILL -- "-$child" 2>/dev/null ) <&0 &
+watcher=$!
+setsid /bin/bash -c 'sleep "$1"; if kill -0 "$2" 2>/dev/null; then printf "%sT%s" "$3" "$3" >&2; kill -KILL -- "-$2" 2>/dev/null; fi' timer "$2" "$child" "$3" &
+timer=$!
+wait "$child" 2>/dev/null
+status=$?
+kill "$watcher" 2>/dev/null
+kill -KILL -- "-$timer" 2>/dev/null
+wait "$watcher" "$timer" 2>/dev/null
+printf '%sE%d%s' "$3" "$status" "$3" >&2
+exit 0
+""";
+        string marker = "__local_llm_" + Guid.NewGuid().ToString("N") + "__";
+        ProcessStartInfo info = new(runtime.Executable) { UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        foreach (string arg in new[] { "exec", "-i", "--workdir", directory, ContainerRuntime.ContainerName(containerId),
+            "/bin/bash", "-c", supervisor, "supervisor", command, timeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture), marker }) info.ArgumentList.Add(arg);
+        using Process process = new() { StartInfo = info };
+        process.Start();
+        using CancellationTokenSource readers = new();
+        Task<(string Text, bool Truncated)> output = CaptureAsync(process.StandardOutput, readers.Token);
+        Task<(string Text, bool Truncated, bool TimedOut, int? ExitCode)> error = CaptureContainerErrorAsync(process.StandardError, marker, readers.Token);
+        using CancellationTokenRegistration registration = ct.Register(() => { try { process.StandardInput.Close(); } catch (IOException) { } catch (InvalidOperationException) { } });
+        try { await process.WaitForExitAsync(ct); }
+        catch (OperationCanceledException) {
+            try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } await process.WaitForExitAsync(); }
+            ct.ThrowIfCancellationRequested();
+            throw;
+        }
+        // A background child may keep output pipes open; retain what arrived and
+        // stop reading rather than holding up the chat indefinitely.
+        readers.CancelAfter(TimeSpan.FromSeconds(2));
+        var stdout = await output; var stderr = await error;
+        if (process.ExitCode != 0 || stderr.ExitCode == null) throw new IOException($"コンテナでコマンドを実行できません: {stderr.Text.Trim()}");
+        JsonObject result = new() { ["command"] = command, ["working_directory"] = directory,
+            ["exit_code"] = stderr.ExitCode.Value, ["timed_out"] = stderr.TimedOut,
+            ["stdout"] = stdout.Text, ["stderr"] = stderr.Text, ["stdout_truncated"] = stdout.Truncated, ["stderr_truncated"] = stderr.Truncated };
+        return result.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
+
+    private static async Task<(string Text, bool Truncated, bool TimedOut, int? ExitCode)> CaptureContainerErrorAsync(StreamReader reader, string marker, CancellationToken ct)
+    {
+        const int limit = 20000;
+        StringBuilder retained = new(); string pending = ""; bool truncated = false, timedOut = false; int? exitCode = null;
+        void Keep(string value) { int count = Math.Min(value.Length, limit - retained.Length); retained.Append(value, 0, count); truncated |= count < value.Length; }
+        void Consume(bool final) {
+            while (true) {
+                int start = pending.IndexOf(marker, StringComparison.Ordinal);
+                if (start < 0) {
+                    int count = final ? pending.Length : Math.Max(0, pending.Length - marker.Length + 1);
+                    Keep(pending[..count]); pending = pending[count..]; return;
+                }
+                Keep(pending[..start]); pending = pending[start..];
+                int end = pending.IndexOf(marker, marker.Length, StringComparison.Ordinal);
+                if (end < 0) { if (final) { Keep(pending); pending = ""; } return; }
+                string token = pending[marker.Length..end];
+                if (token == "T") timedOut = true;
+                else if (token.StartsWith('E') && int.TryParse(token[1..], out int parsed)) exitCode = parsed;
+                else Keep(pending[..(end + marker.Length)]);
+                pending = pending[(end + marker.Length)..];
+            }
+        }
+        char[] buffer = new char[4096];
+        try { int count; while ((count = await reader.ReadAsync(buffer.AsMemory(), ct)) > 0) { pending += new string(buffer, 0, count); Consume(false); } }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        Consume(true);
+        return (retained.ToString(), truncated, timedOut, exitCode);
+    }
+
     public static async Task<string> RunAsync(string command, string directory, int timeoutSeconds, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

@@ -23,9 +23,15 @@ public sealed record GitSnapshot(string Root, string Branch, string? Upstream, b
 /// <summary>Git CLI integration. Paths and user input are always passed as separate arguments.</summary>
 public sealed class GitRepository
 {
-    public async Task<GitSnapshot?> ReadAsync(string? workspace, CancellationToken cancellation = default)
+    public async Task<GitSnapshot?> ReadAsync(string? workspace, CancellationToken cancellation = default, bool restrictToWorkspace = false)
     {
         if (string.IsNullOrWhiteSpace(workspace) || !Directory.Exists(workspace)) return null;
+        if (restrictToWorkspace) {
+            string gitDirectory = Path.Combine(workspace, ".git");
+            // A .git file or directory link can redirect Git to host data outside
+            // the container's dedicated workspace.
+            if (!Directory.Exists(gitDirectory) || (File.GetAttributes(gitDirectory) & FileAttributes.ReparsePoint) != 0) return null;
+        }
         var probe = await RunAsync(workspace, ["rev-parse", "--show-toplevel"], cancellation, allowFailure: true);
         if (probe.Code != 0) {
             // Outside a work tree (including bare repositories) has no editable files.
@@ -34,6 +40,8 @@ public sealed class GitRepository
             throw new IOException(probe.Error.Trim());
         }
         var root = probe.Output.TrimEnd('\r', '\n');
+        if (restrictToWorkspace && !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace)), StringComparison.OrdinalIgnoreCase)) return null;
         var status = await RunAsync(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], cancellation);
         var refs = await RunAsync(root, ["for-each-ref", "--format=%(refname)%09%(HEAD)", "refs/heads/", "refs/remotes/"], cancellation);
         var remotes = await RunAsync(root, ["remote"], cancellation);

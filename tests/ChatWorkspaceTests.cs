@@ -21,6 +21,9 @@ Assert(ChatWorkspace.Reconcile(workspaces, sessions, @"C:\default").Count == 2 &
 workspaces[0].Expanded = false;
 var settings = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(new Settings { ChatWorkspaces = workspaces }))!;
 Assert(settings.ChatWorkspaces.Count == 2 && !settings.ChatWorkspaces[0].Expanded && settings.ChatWorkspaces[0].Id == first.WorkspaceId, "Workspace identity, directory and expansion must persist");
+var containerWorkspace = new ChatWorkspace { Directory = @"C:\container", ContainerEngine = "podman", ContainerId = Guid.NewGuid().ToString("N") };
+var restoredContainer = JsonSerializer.Deserialize<ChatWorkspace>(JsonSerializer.Serialize(containerWorkspace))!;
+Assert(restoredContainer.IsContainer && restoredContainer.ContainerEngine == "podman" && restoredContainer.ContainerId == containerWorkspace.ContainerId && !settings.ChatWorkspaces[0].IsContainer, "Container identity and local workspace coexistence must persist");
 var emptyWorkspace = new ChatWorkspace { Directory = @"C:\empty" };
 settings.ChatWorkspaces.Add(emptyWorkspace);
 Assert(ChatWorkspace.Reconcile(settings.ChatWorkspaces, Array.Empty<ChatSession>(), @"C:\default").Count == 0 && settings.ChatWorkspaces.Contains(emptyWorkspace), "Empty workspaces must survive without creating a session");

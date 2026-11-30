@@ -87,6 +87,7 @@ public sealed partial class MainWindow
         catch (Exception e) { ShowError("履歴を読み込めません: " + e.Message); }
         try { MigrateChatWorkspaces(); }
         catch (Exception ex) { ShowError("ワークスペースを読み込めません: " + ex.Message); }
+        InitializeContainers();
         currentChat = chatSessions.FirstOrDefault(session => session.Id == settings.LastChatId) ?? chatSessions.FirstOrDefault();
         if (settings.ConsoleExpanded == null) {
             settings.ConsoleExpanded = currentChat?.ConsoleOpen ?? false;
@@ -122,11 +123,19 @@ public sealed partial class MainWindow
         selectingSession = false;
     }
 
-    private void OnSessionInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
+    private async void OnSessionInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
     {
         if (args.InvokedItem is not TreeViewNode node) return;
         if (node.Content is ChatWorkspace) { node.IsExpanded = !node.IsExpanded; return; }
-        if (node.Content is ChatSession session) SelectChat(session);
+        if (node.Content is ChatSession session) {
+            SelectChat(session);
+            ChatWorkspace? workspace = WorkspaceFor(session);
+            if (currentChat == session && workspace is { IsContainer: true }) {
+                selectedContainers.Add(workspace.Id);
+                try { await EnsureContainerRunningAsync(workspace); if (!closing && currentChat == session) RestoreConsoleVisibility(); }
+                catch (Exception ex) { if (!closing) ShowError("コンテナを起動できません: " + ex.Message); }
+            }
+        }
     }
 
     private void OnWorkspaceTreeContext(UIElement sender, ContextRequestedEventArgs args)
@@ -142,7 +151,12 @@ public sealed partial class MainWindow
                     menu.Items.Add(add);
                     var configure = new MenuFlyoutItem { Text = "作業ディレクトリを設定", Icon = new SymbolIcon(Symbol.Folder) };
                     configure.Click += async (_, _) => await ConfigureWorkspaceAsync(workspace);
-                    menu.Items.Add(configure);
+                    if (!workspace.IsContainer) menu.Items.Add(configure);
+                    if (workspace.IsContainer) {
+                        var restart = new MenuFlyoutItem { Text = "コンテナを再起動", Icon = new SymbolIcon(Symbol.Refresh) };
+                        restart.Click += async (_, _) => await RestartContainerAsync(workspace);
+                        menu.Items.Add(restart);
+                    }
                     var deleteSessions = new MenuFlyoutItem { Text = "セッションをすべて削除", Icon = new SymbolIcon(Symbol.Delete), IsEnabled = chatSessions.Any(s => s.WorkspaceId == workspace.Id) };
                     deleteSessions.Click += async (_, _) => await DeleteWorkspaceSessionsAsync(workspace);
                     menu.Items.Add(deleteSessions);
@@ -159,6 +173,56 @@ public sealed partial class MainWindow
                 menu.ShowAt(item); args.Handled = true; return;
             }
             source = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(source);
+        }
+    }
+
+    private void UpdateWorkspaceIcon(Grid element, object? context)
+    {
+        ChatWorkspace? workspace = (context as TreeViewNode)?.Content as ChatWorkspace;
+        element.Visibility = workspace == null ? Visibility.Collapsed : Visibility.Visible;
+        if (element.Children.Count < 2) return;
+        element.Children[0].Visibility = workspace?.IsContainer == true ? Visibility.Visible : Visibility.Collapsed;
+        element.Children[1].Visibility = workspace is { IsContainer: false } ? Visibility.Visible : Visibility.Collapsed;
+        if (workspace is { IsContainer: true }) {
+            string state = containerStates.GetValueOrDefault(workspace.Id, "停止中");
+            ToolTipService.SetToolTip(element, $"{workspace.ContainerEngine}: {state}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, $"コンテナ、{state}");
+        }
+        else {
+            ToolTipService.SetToolTip(element, null);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, "Windows ワークスペース");
+        }
+    }
+
+    private void OnWorkspaceIconLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Grid element) UpdateWorkspaceIcon(element, element.DataContext);
+    }
+
+    private void OnWorkspaceIconDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
+    {
+        if (sender is Grid element) UpdateWorkspaceIcon(element, e.NewValue);
+    }
+
+    private static readonly WorkspaceTreeIndentationConverter workspaceTreeIndentation = new();
+
+    private sealed class WorkspaceTreeIndentationConverter : Microsoft.UI.Xaml.Data.IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, string language) => value is Thickness indent
+            ? new Thickness(indent.Left * 0.75, indent.Top, indent.Right * 0.75, indent.Bottom) : DependencyProperty.UnsetValue;
+        public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();
+    }
+
+    private void OnSessionRowLoaded(object sender, RoutedEventArgs e)
+    {
+        Grid? layout = null;
+        for (DependencyObject? parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent((Grid)sender); parent != null;
+            parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(parent)) {
+            if (parent is Grid { Name: "MultiSelectGrid" } grid) layout = grid;
+            if (parent is not TreeViewItem item) continue;
+            layout?.SetBinding(Grid.PaddingProperty, new Microsoft.UI.Xaml.Data.Binding { Source = item,
+                Path = new PropertyPath("TreeViewItemTemplateSettings.Indentation"), Converter = workspaceTreeIndentation });
+            return;
         }
     }
 
@@ -226,6 +290,10 @@ public sealed partial class MainWindow
         SetChatActivity("");
         RefreshSessions(); RenderConversation();
         page = "chat"; BuildPage();
+        if (workspace.IsContainer) {
+            selectedContainers.Add(workspace.Id);
+            _ = ActivateNewContainerChatAsync(workspace, created);
+        }
     }
 
     private async void OnNewChat(object sender, RoutedEventArgs e)
@@ -241,10 +309,17 @@ public sealed partial class MainWindow
             var members = chatSessions.Where(s => s.WorkspaceId == workspace.Id).ToList();
             var dialog = new ContentDialog {
                 XamlRoot = RootLayout.XamlRoot, Title = "ワークスペースを削除しますか？",
-                Content = new TextBlock { Text = $"「{workspace.Name}」と所属する {members.Count} 件のセッションの会話履歴・添付画像を削除します。\n作業ディレクトリ内のファイルは保持します。\n{workspace.Directory}", TextWrapping = TextWrapping.Wrap },
+                Content = new TextBlock { Text = workspace.IsContainer
+                    ? $"「{workspace.Name}」のコンテナ、作業ファイル、所属する {members.Count} 件のセッションの会話履歴・添付画像を削除します。"
+                    : $"「{workspace.Name}」と所属する {members.Count} 件のセッションの会話履歴・添付画像を削除します。\n作業ディレクトリ内のファイルは保持します。\n{workspace.Directory}", TextWrapping = TextWrapping.Wrap },
                 PrimaryButtonText = "削除", CloseButtonText = "キャンセル", DefaultButton = ContentDialogButton.Close
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || closing || chatCancellation != null || handlingChatCommand) return;
+            if (workspace.IsContainer) {
+                foreach (ChatSession member in members) RemoveConsole(member.Id);
+                await DeleteContainerAsync(workspace);
+                selectedContainers.Remove(workspace.Id);
+            }
             foreach (var session in members) {
                 chatStore.Delete(session);
                 RemoveConsole(session.Id);
@@ -313,6 +388,7 @@ public sealed partial class MainWindow
         if (currentChat == null) {
             SendChatButton.IsEnabled = StopChatButton.IsEnabled = ChatInput.IsEnabled = AttachButton.IsEnabled = false;
             NewChatButton.IsEnabled = SessionList.IsEnabled = true;
+            NewContainerButton.IsEnabled = !creatingContainer;
             return;
         }
         bool busy = chatCancellation != null || handlingChatCommand;
@@ -321,6 +397,7 @@ public sealed partial class MainWindow
         SendChatButton.Visibility = Visibility.Visible;
         StopChatButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         NewChatButton.IsEnabled = !busy;
+        NewContainerButton.IsEnabled = !busy && !creatingContainer;
         SessionList.IsEnabled = !busy;
         ChatToolsButton.IsEnabled = !busy;
         ChatReasoningButton.IsEnabled = !busy;
@@ -642,7 +719,9 @@ public sealed partial class MainWindow
             var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             var content = new StackPanel { Spacing = 12, MinWidth = 320 };
             content.Children.Add(web); content.Children.Add(writes); content.Children.Add(commands);
-            content.Children.Add(new TextBlock { Text = "コマンドはアプリと同じ権限で実行します。ファイル操作ツールのアクセス制限やバックアップは適用されません。", TextWrapping = TextWrapping.Wrap, MaxWidth = 400, Opacity = 0.65 });
+            content.Children.Add(new TextBlock { Text = currentChat != null && WorkspaceFor(currentChat).IsContainer
+                ? "コマンドはコンテナ内で実行します。ファイル操作ツールのアクセス制限やバックアップは適用されません。"
+                : "コマンドはアプリと同じ権限で実行します。ファイル操作ツールのアクセス制限やバックアップは適用されません。", TextWrapping = TextWrapping.Wrap, MaxWidth = 400, Opacity = 0.65 });
             content.Children.Add(error);
             var dialog = new ContentDialog { XamlRoot = RootLayout.XamlRoot, Title = "ツール設定", Content = content,
                 PrimaryButtonText = "保存", CloseButtonText = "キャンセル", DefaultButton = ContentDialogButton.Primary };
@@ -879,6 +958,8 @@ public sealed partial class MainWindow
         activeChatTurn = completion;
         try
         {
+            ChatWorkspace? chatWorkspace = WorkspaceFor(session);
+            ContainerRuntime? containerRuntime = null;
             if (settings.ChatProvider != "gemini" && !localVisionEnabled &&
                 (session.Messages.Append(message).Where(m => m != null).Any(m => m!["content"] is JsonArray parts && parts.Any(p => p?["type"]?.GetValue<string>() == "image_url"))))
                 throw new InvalidOperationException("画像入力は無効です。画像を含む会話は送信できません。");
@@ -897,6 +978,12 @@ public sealed partial class MainWindow
             followChat = true; ScrollChatToEnd();
             PageTitle.Text = session.Title;
             SetChatActivity("回答を待っています…");
+            if (chatWorkspace is { IsContainer: true }) {
+                selectedContainers.Add(chatWorkspace.Id);
+                await EnsureContainerRunningAsync(chatWorkspace, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                containerRuntime = RuntimeFor(chatWorkspace);
+            }
             var progress = new Progress<ChatProgress>(update => {
                 if (closing || chatCancellation != cancellation) return;
                 if (update.ContextTokens is { } contextTokens) { session.ContextTokens = contextTokens; UpdateChatStatus(); }
@@ -909,7 +996,7 @@ public sealed partial class MainWindow
                 if (settings.ChatProvider != "gemini" && !localVisionEnabled && args["action"]?.GetValue<string>() == "screenshot")
                     throw new InvalidOperationException("画像入力が無効のため、スクリーンショットをモデルに送信できません。");
                 return await FileEditor.ExecuteBrowserAsync(args, ct);
-            });
+            }, containerExecutable: containerRuntime?.Executable, containerId: chatWorkspace?.IsContainer == true ? chatWorkspace.ContainerId : null);
             var reasoningEffort = settings.ChatReasoningEffort;
             // Generation owns a separate transcript; the UI receives stable snapshots.
             generationSession = new ChatSession { Id = session.Id, Title = session.Title, Workspace = session.Workspace, WorkspaceId = session.WorkspaceId,

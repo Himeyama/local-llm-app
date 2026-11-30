@@ -6,5 +6,6 @@
   <ItemGroup>
     <Compile Include="../../Services/PowerShellConsole.cs" Link="PowerShellConsole.cs" />
     <Compile Include="../../Services/ProcessRunner.cs" Link="ProcessRunner.cs" />
+    <Compile Include="../../Services/ContainerRuntime.cs" Link="ContainerRuntime.cs" />
   </ItemGroup>
 </Project>

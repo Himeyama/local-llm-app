@@ -51,7 +51,16 @@ public sealed class Settings
     public bool DefaultWorkspaceInitialized { get; set; }
     public List<ChatWorkspace> ChatWorkspaces { get; set; } = new();
     public string LastChatId { get; set; } = "";
-    public static string DataDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalLlmGui");
+    public static string DataDirectory
+    {
+        get {
+#if DEBUG
+            string? testDirectory = Environment.GetEnvironmentVariable("LOCAL_LLM_GUI_TEST_DATA_DIRECTORY");
+            if (!string.IsNullOrWhiteSpace(testDirectory)) return Path.GetFullPath(testDirectory);
+#endif
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalLlmGui");
+        }
+    }
     public static string UnquotePath(string? path)
     {
         var value = path?.Trim() ?? "";

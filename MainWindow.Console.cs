@@ -20,6 +20,7 @@ public sealed partial class MainWindow
         SaveWorkspacePaneLayout();
         failedConsoleRestores.Remove(session.Id);
         if (!open) { ConsolePanel.Visibility = Visibility.Collapsed; return; }
+        if (WorkspaceFor(session) is { IsContainer: true } workspace) selectedContainers.Add(workspace.Id);
         await OpenConsoleAsync(session);
     }
 
@@ -28,6 +29,7 @@ public sealed partial class MainWindow
     private void RestoreConsoleVisibility()
     {
         if (currentChat == null || settings.ConsoleExpanded != true) { ConsolePanel.Visibility = Visibility.Collapsed; return; }
+        if (WorkspaceFor(currentChat) is { IsContainer: true } workspace && !selectedContainers.Contains(workspace.Id)) { ConsolePanel.Visibility = Visibility.Collapsed; return; }
         if (!RootLayout.IsLoaded || failedConsoleRestores.Contains(currentChat.Id)) return;
         if (consoleChatId == currentChat.Id && ConsolePanel.Visibility == Visibility.Visible && CurrentConsole is { IsFaulted: false } existing &&
             string.Equals(existing.Directory, Path.GetFullPath(currentChat.Workspace), StringComparison.OrdinalIgnoreCase)) return;
@@ -40,10 +42,18 @@ public sealed partial class MainWindow
         var sessionId = session.Id;
         TerminalView? created = null;
         try {
+            ChatWorkspace? workspace = WorkspaceFor(session);
+            ContainerRuntime? runtime = null;
+            if (workspace is { IsContainer: true }) {
+                if (!selectedContainers.Contains(workspace.Id)) return;
+                await EnsureContainerRunningAsync(workspace);
+                if (closing || currentChat != session || settings.ConsoleExpanded != true) return;
+                runtime = RuntimeFor(workspace);
+            }
             if (CurrentConsole is { } existing && (existing.IsFaulted || !string.Equals(existing.Directory, Path.GetFullPath(session.Workspace), StringComparison.OrdinalIgnoreCase)))
                 RemoveConsole(sessionId);
             if (CurrentConsole == null) {
-                created = new TerminalView(session.Workspace);
+                created = new TerminalView(session.Workspace, runtime?.Executable, workspace?.IsContainer == true ? ContainerRuntime.ContainerName(workspace.ContainerId) : null);
                 created.Failed += error => { if (!closing) ShowError(error); };
                 consoles.Add(sessionId, created);
                 ConsoleHost.Children.Add(created);
