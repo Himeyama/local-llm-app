@@ -108,7 +108,7 @@ def dotnet_licenses(destination):
                 shutil.copy2(item, target)
 
 
-def stage_payload(version):
+def stage_payload(version, server_exe=None):
     stage = OUTPUT / ("payload-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6])
     app = stage / "app"
     app.mkdir(parents=True)
@@ -117,9 +117,16 @@ def stage_payload(version):
     prepare_node(app / "runtime/node")
     dotnet_licenses(app / "licenses/dotnet")
     shutil.copy2(PACKAGING / "利用方法.txt", app / "利用方法.txt")
+    if server_exe:
+        server_exe = server_exe.resolve(strict=True)
+        if not server_exe.is_file() or server_exe.name.lower() != "local-rocm.exe":
+            raise ValueError("サーバーには local-rocm.exe を指定してください。")
+        target = app / "runtime/native/local-rocm.exe"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(server_exe, target)
     (app / "local-llm.install.json").write_text(json.dumps({
         "application": "LocalLlmGui", "version": version, "hsis_version": LOCK["hsis"]["version"],
-        "default_server": r"runtime\native\local-rocm.exe", "server_included": False, "models_included": False,
+        "default_server": r"runtime\native\local-rocm.exe", "server_included": bool(server_exe), "models_included": False,
         "node_version": LOCK["node"]["version"]}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     required = ["LocalLlm.Gui.exe", "LocalLlm.Gui.pri", "App.xbf", "MainWindow.xbf", "Controls/WorkspaceExplorerView.xbf",
                 "Start-LlamaServer.ps1", "Start-RocmServer.ps1", "runtime/node/node.exe",
@@ -128,7 +135,7 @@ def stage_payload(version):
         if not (app / name).is_file():
             raise FileNotFoundError(f"配布に必要なファイルがありません: {name}")
     files = sorted(item for item in app.rglob("*") if item.is_file())
-    validate_exclusions(app)
+    validate_exclusions(app, bool(server_exe))
     print("配布ファイルの SHA-256 を計算しています…", flush=True)
     inventory = [{"path": item.relative_to(app).as_posix(), "size": item.stat().st_size, "sha256": sha256(item)} for item in files]
     (stage / "payload-manifest.json").write_text(json.dumps(inventory, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -137,11 +144,16 @@ def stage_payload(version):
     return app
 
 
-def validate_exclusions(app):
-    if any(item.suffix.lower() == ".gguf" or item.name.lower() in {"local-rocm.exe", "llama-server.exe"}
-           for item in app.rglob("*") if item.is_file()) or any(
-               (app / path).exists() for path in ("runtime/llama.cpp", "runtime/native", "runtime/rocm")):
-        raise ValueError("モデルまたは推論サーバーが誤って同梱されています。")
+def validate_exclusions(app, server_included=False):
+    server = app / "runtime/native/local-rocm.exe"
+    if server.is_file() != server_included:
+        raise ValueError("サーバーの同梱状態がマーカーと一致しません。")
+    for item in app.rglob("*"):
+        if item.is_file() and (item.suffix.lower() == ".gguf" or
+                (item.name.lower() in {"local-rocm.exe", "llama-server.exe"} and item != server)):
+            raise ValueError(f"モデルまたは想定外のサーバーは同梱できません: {item}")
+    if any((app / path).exists() for path in ("runtime/llama.cpp", "runtime/rocm")):
+        raise ValueError("推論ランタイムは同梱できません。")
 
 
 def create_uninstall_include(app):
@@ -165,6 +177,7 @@ def main():
     parser.add_argument("--version", default=ET.parse(ROOT / "LocalLlm.Gui.csproj").findtext("./PropertyGroup/Version"))
     parser.add_argument("--hsis-source", type=Path, default=TOOLS / "hsis-v0.11.2")
     parser.add_argument("--skip-build", action="store_true", help="Reuse hsis binary; GUI is still published")
+    parser.add_argument("--server-exe", type=Path, help="Include the specified local-rocm.exe")
     parser.add_argument("--stage-only", action="store_true")
     parser.add_argument("--payload", type=Path, help="Package an existing staged payload")
     args = parser.parse_args()
@@ -173,15 +186,17 @@ def main():
         raise ValueError("Installer version must match LocalLlm.Gui.csproj")
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version) or any(int(part) > 65535 for part in args.version.split(".")):
         raise ValueError("Version must be MAJOR.MINOR.PATCH, each component <= 65535")
-    app = args.payload.resolve(strict=True) if args.payload else stage_payload(args.version)
+    if args.payload and args.server_exe:
+        parser.error("--server-exe cannot be combined with --payload")
+    app = args.payload.resolve(strict=True) if args.payload else stage_payload(args.version, args.server_exe)
     if not app.is_relative_to(OUTPUT.resolve()) or app.name != "app":
         raise ValueError("パッケージ元は publish/installer 配下の app に限定します。")
     marker = json.loads((app / "local-llm.install.json").read_text(encoding="utf-8"))
     if marker["version"] != args.version:
         raise ValueError("ペイロードのバージョンが一致しません。")
-    if marker.get("server_included") is not False:
-        raise ValueError("推論サーバーを同梱しないペイロードが必要です。")
-    validate_exclusions(app)
+    if not isinstance(marker.get("server_included"), bool):
+        raise ValueError("サーバーの同梱状態が不正です。")
+    validate_exclusions(app, marker["server_included"])
     info = {"version": args.version, "payload": str(app), "hsis_version": LOCK["hsis"]["version"]}
     OUTPUT.mkdir(parents=True, exist_ok=True)
     (OUTPUT / "latest-build.json").write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

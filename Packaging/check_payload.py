@@ -13,13 +13,13 @@ def main():
     app = args.payload.resolve(strict=True)
     marker = json.loads((app / "local-llm.install.json").read_text(encoding="utf-8"))
     assert marker["default_server"] == r"runtime\native\local-rocm.exe"
-    assert marker["server_included"] is False
+    assert isinstance(marker["server_included"], bool)
     assert marker["models_included"] is False
     assert not list(app.rglob("*.gguf"))
     assert not (app / "runtime/llama.cpp").exists()
-    assert not (app / "runtime/native").exists()
+    assert (app / "runtime/native/local-rocm.exe").is_file() == marker["server_included"]
     assert not (app / "runtime/rocm").exists()
-    assert not any(p.name.lower() in {"local-rocm.exe", "llama-server.exe"} for p in app.rglob("*") if p.is_file())
+    assert not any(p.name.lower() in {"local-rocm.exe", "llama-server.exe"} and p != app / "runtime/native/local-rocm.exe" for p in app.rglob("*") if p.is_file())
     for relative in ["LocalLlm.Gui.exe", "LocalLlm.Gui.runtimeconfig.json", "LocalLlm.Gui.pri",
                      "App.xbf", "MainWindow.xbf", "Controls/WorkspaceExplorerView.xbf",
                      "Microsoft.UI.Xaml.dll", "Start-LlamaServer.ps1",

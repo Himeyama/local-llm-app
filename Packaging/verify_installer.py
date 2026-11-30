@@ -48,8 +48,9 @@ def main():
                 remaining -= len(chunk)
     files = manifest["Files"]
     paths = {item["Destination"].replace("\\", "/") for item in files}
-    assert not any(path.lower().endswith((".gguf", "/local-rocm.exe", "/llama-server.exe")) or
-                   any(part in path.lower() for part in ("runtime/llama.cpp/", "runtime/native/", "runtime/rocm/"))
+    assert not any(path.lower().endswith((".gguf", "/llama-server.exe")) or
+                   (path.lower().endswith("/local-rocm.exe") and path.lower() != "app/runtime/native/local-rocm.exe") or
+                   any(part in path.lower() for part in ("runtime/llama.cpp/", "runtime/rocm/"))
                    for path in paths)
     expected_paths = {"app/" + item["path"] for item in expected}
     assert paths - expected_paths <= {".hsis/Application.ico"}, paths - expected_paths

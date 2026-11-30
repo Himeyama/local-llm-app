@@ -10,7 +10,7 @@ hsis **v0.11.2**（コミット `cc5d03947606deee1a7c445e3fe24f8902b0d679`）を
 - 公式 Node.js 24.22.3、Playwright MCP と検索依存パッケージ、Monaco エディタ、端末表示、起動スクリプト。
 - 同梱コンポーネントのライセンスと日本語の利用説明。
 
-**推論サーバー、ROCm、GGUF モデルは同梱しません。** 別途用意し、サーバー設定で実行ファイルとモデルの絶対パスを指定します。
+推論サーバーは既定では同梱しません。`-ServerExe` で `local-rocm.exe` を指定すると同梱できます。ROCm と GGUF モデルは同梱しません。モデルと、必要なサーバーの実行環境は別途用意してください。
 Python、開発用 Rust ツールチェーンも配布しません。
 GUI に保存済みの明示的な実行ファイル設定やモデルパスは保持します。
 
@@ -31,8 +31,14 @@ hsis と Node.js の初回取得、NuGet の復元にはネットワーク接続
 ```powershell
 .\Build-Installer.ps1
 # アプリのバージョンを指定する場合
-.\Build-Installer.ps1 -Version 0.12.0
+.\Build-Installer.ps1 -Version 0.13.0
+# ネイティブ推論サーバーを同梱する場合
+.\Build-Installer.ps1 -ServerExe .\runtime\native\local-rocm.exe
+# ファイルピッカーで推論サーバーを選択する場合
+.\Build-Installer.ps1 -SelectServerExe
 ```
+
+ファイル選択をキャンセルすると、インストーラーは作成されません。`-ServerExe` と `-SelectServerExe` は同時に指定できません。
 
 アプリバージョンは `LocalLlm.Gui.csproj` の `Version` を使用します。明示する場合も同じ番号が必要です。hsis 自体の `0.11.2` とは別です。
 hsis のタグとコミット、配布テンプレート内のバージョンを検証してから使用します。
@@ -65,7 +71,7 @@ python -X utf8 Packaging/check_payload.py <作業フォルダー>/app
 python -X utf8 Packaging/verify_installer.py <Setup.exe> --manifest <作業フォルダー>/payload-manifest.json
 ```
 
-`check_payload.py` は外部の Node を見つけない PATH で、同梱 Node と MCP モジュール、サーバーの除外を確認します。
+`check_payload.py` は外部の Node を見つけない PATH で、同梱 Node と MCP モジュール、サーバーの同梱状態を確認します。
 `verify_installer.py` は生成済み EXE の HSISPKG3 フッターと配置情報を検査し、7-Zip または Windows 標準 tar で展開します。
 配布元の全ファイルとサイズ・SHA-256 を比較し、モデル除外、アプリ一覧登録の定義、ユーザーデータを保持する削除定義を確認します。
 検証用ファイルは `publish/installer/verification-*` に置き、システムのレジストリやショートカットは変更しません。

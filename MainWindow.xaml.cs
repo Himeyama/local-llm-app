@@ -349,7 +349,8 @@ public sealed partial class MainWindow : Window
                 SettingCard("モデル", "GGUF モデルを選択してください。", FilePathEditor(model, "モデルを選択"));
                 var mmproj = Input("対応する mmproj の絶対パス", AssetPath(settings.MmprojPath, Settings.DefaultMmprojPath));
                 SettingCard("画像入力用 mmproj", "省略すると画像入力は無効です。標準の Rust 基盤はテキスト専用です。", FilePathEditor(mmproj, "mmproj を選択"));
-                var exe = SettingCard("推論サーバー", "標準は同梱の Rust / ROCm 基盤です。互換サーバーの実行ファイルも指定できます。", Input("推論サーバーの絶対パス", AssetPath(settings.ServerExe, Settings.DefaultServerExe)));
+                var exe = Input("推論サーバーの絶対パス", AssetPath(settings.ServerExe, Settings.DefaultServerExe));
+                SettingCard("推論サーバー", "標準は同梱の Rust / ROCm 基盤です。互換サーバーの実行ファイルも指定できます。", FilePathEditor(exe, "推論サーバーを選択", ".exe"));
                 serverLaunchInputs = new[] { model, mmproj, exe };
                 saveServerSettings = () => {
                     var contextValue = Read(context); var threadsValue = Read(threads); var mtpValue = Read(mtp);
@@ -438,7 +439,7 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(value)) value = defaultPath;
         return string.IsNullOrWhiteSpace(value) ? "" : Path.GetFullPath(Environment.ExpandEnvironmentVariables(value), settings.RepositoryRoot);
     }
-    private Grid FilePathEditor(TextBox input, string label)
+    private Grid FilePathEditor(TextBox input, string label, string extension = ".gguf")
     {
         Form.Children.Remove(input); input.Header = null;
         var grid = new Grid { ColumnSpacing = 8 };
@@ -446,7 +447,7 @@ public sealed partial class MainWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var button = new Button { Content = "参照" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
-        button.Click += (_, _) => ShowFileBrowser(input.Text, false, false, new[] { ".gguf" }, paths => input.Text = paths[0]);
+        button.Click += (_, _) => ShowFileBrowser(input.Text, false, false, new[] { extension }, paths => input.Text = paths[0]);
         serverPickButtons = serverPickButtons.Append(button).ToArray();
         Grid.SetColumn(button, 1); grid.Children.Add(input); grid.Children.Add(button); return grid;
     }
