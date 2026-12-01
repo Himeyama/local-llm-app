@@ -33,6 +33,8 @@ public sealed class Settings
     public bool EditorAutoSave { get; set; } = true;
     public bool EditorWordWrap { get; set; } = true;
     public bool DismissErrorsAutomatically { get; set; } = true;
+    public string AppTheme { get; set; } = "auto";
+    public string AppBackdrop { get; set; } = "mica";
     private double appScale = 1.0;
     public double AppScale
     {

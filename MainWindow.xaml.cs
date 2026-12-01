@@ -5,6 +5,7 @@ using System.Text.Json;
 using LocalLlm.Gui.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Windowing;
 
 namespace LocalLlm.Gui;
@@ -42,6 +43,7 @@ public sealed partial class MainWindow : Window
         InitializeWindowChrome();
         ResizeInitialWindow();
         try { settings = Settings.Load(); } catch (Exception e) { ShowError("設定ファイルを読み込めません: " + e.Message); }
+        ApplyAppearance();
         activeServerLanAccess = settings.ServerLanAccess;
         ApplyAppScale();
         runner.Log += message => DispatcherQueue.TryEnqueue(() => {
@@ -74,6 +76,17 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnScaleHostSizeChanged(object sender, SizeChangedEventArgs args) => ApplyAppScale();
+
+    private void ApplyAppearance()
+    {
+        ScaleHost.RequestedTheme = settings.AppTheme switch
+        {
+            "light" => ElementTheme.Light,
+            "dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
+        SystemBackdrop = settings.AppBackdrop == "acrylic" ? new DesktopAcrylicBackdrop() : new MicaBackdrop();
+    }
 
     private void ApplyAppScale()
     {
@@ -317,6 +330,22 @@ public sealed partial class MainWindow : Window
         switch (page)
         {
             case "server":
+                string[] themes = ["auto", "light", "dark"];
+                ComboBox theme = SettingCard("テーマ", "変更はすぐに反映され、自動保存されます。",
+                    new ComboBox { ItemsSource = new[] { "自動", "ライト", "ダーク" }, SelectedIndex = Math.Max(0, Array.IndexOf(themes, settings.AppTheme)) });
+                theme.SelectionChanged += (_, _) => Execute(() => {
+                    if (theme.SelectedIndex < 0) return;
+                    settings.AppTheme = themes[theme.SelectedIndex];
+                    ApplyAppearance(); settings.Save();
+                });
+                string[] backdrops = ["mica", "acrylic"];
+                ComboBox backdrop = SettingCard("背景素材", "変更はすぐに反映され、自動保存されます。",
+                    new ComboBox { ItemsSource = new[] { "Mica", "アクリル" }, SelectedIndex = Math.Max(0, Array.IndexOf(backdrops, settings.AppBackdrop)) });
+                backdrop.SelectionChanged += (_, _) => Execute(() => {
+                    if (backdrop.SelectedIndex < 0) return;
+                    settings.AppBackdrop = backdrops[backdrop.SelectedIndex];
+                    ApplyAppearance(); settings.Save();
+                });
                 var scaleOptions = new[] { 75, 80, 90, 100, 110, 125, 150 };
                 var appScale = SettingCard("表示倍率", "文字・ボタン・余白を含むアプリ全体の倍率。変更はすぐに反映され、自動保存されます。",
                     new ComboBox { ItemsSource = scaleOptions.Select(value => $"{value}%").ToArray(), SelectedIndex = Array.IndexOf(scaleOptions, (int)Math.Round(settings.AppScale * 100)) });
