@@ -410,7 +410,12 @@ public sealed partial class MainWindow
 
     private void UpdateChatStatus()
     {
-        PortForwardButton.Visibility = page == "chat" && currentChat != null && settings.ChatWorkspaces.Any(w => w.Id == currentChat.WorkspaceId && w.IsContainer) ? Visibility.Visible : Visibility.Collapsed;
+        ChatWorkspace? workspace = settings.ChatWorkspaces.FirstOrDefault(w => w.Id == currentChat?.WorkspaceId && w.IsContainer);
+        PortForwardButton.Visibility = page == "chat" && workspace != null ? Visibility.Visible : Visibility.Collapsed;
+        bool forwarding = workspace?.PortMappings is { Count: > 0 };
+        PortForwardButton.Content = forwarding ? "ポート転送中" : "ポート転送";
+        if (forwarding) PortForwardButton.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"];
+        else PortForwardButton.ClearValue(Microsoft.UI.Xaml.Controls.Button.ForegroundProperty);
         if (settings.ChatProvider == "gemini") { ChatStatusText.Text = $"Gemini ｜ トークン: {currentChat?.ContextTokens?.ToString("N0") ?? "—"}"; return; }
         ChatStatusText.Visibility = page == "chat" ? Visibility.Visible : Visibility.Collapsed;
         var used = currentChat?.ContextTokens ?? (currentChat?.Messages.Count == 0 && currentChat.Summary.Length == 0 ? 0 : (int?)null);

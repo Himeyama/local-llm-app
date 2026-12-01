@@ -215,24 +215,46 @@ public sealed partial class MainWindow
         if (currentChat == null) return;
         ChatWorkspace workspace = WorkspaceFor(currentChat);
         if (!workspace.IsContainer) return;
-        TextBox entries = new() { Header = "Windows のポート : コンテナのポート", AcceptsReturn = true, Height = 140,
-            Text = string.Join("\n", (workspace.PortMappings ?? []).Select(m => $"{m.WindowsPort}:{m.ContainerPort}")),
-            PlaceholderText = "例: 8080:3000" };
-        TextBlock help = new() { Text = "1 行に 1 件。Windows の localhost から TCP 接続できます。空欄で全件解除します。", TextWrapping = TextWrapping.Wrap };
+        var mappings = (workspace.PortMappings ?? []).ToList();
+        ListView list = new() { MaxHeight = 160, SelectionMode = ListViewSelectionMode.Single };
+        TextBox hostPort = new() { Header = "ホストのポート", PlaceholderText = "例: 8080" };
+        TextBox containerPort = new() { Header = "コンテナのポート", PlaceholderText = "例: 8080" };
         TextBlock error = new() { TextWrapping = TextWrapping.Wrap };
+        void RefreshMappings()
+        {
+            list.Items.Clear();
+            foreach (var mapping in mappings.ToList()) {
+                ListViewItem row = new() { Content = $"{mapping.WindowsPort}:{mapping.ContainerPort}" };
+                MenuFlyout menu = new();
+                MenuFlyoutItem remove = new() { Text = "削除" };
+                remove.Click += (_, _) => { mappings.Remove(mapping); RefreshMappings(); };
+                menu.Items.Add(remove);
+                row.ContextFlyout = menu;
+                list.Items.Add(row);
+            }
+        }
+        Microsoft.UI.Xaml.Controls.Button add = new() { Content = "追加", HorizontalAlignment = HorizontalAlignment.Right };
+        add.Click += (_, _) => {
+            if (!int.TryParse(hostPort.Text.Trim(), out int host) || host is < 1 or > 65535 ||
+                !int.TryParse(containerPort.Text.Trim(), out int container) || container is < 1 or > 65535) {
+                error.Text = "ポート番号は 1～65535 で入力してください。";
+                return;
+            }
+            if (mappings.Any(m => m.WindowsPort == host)) { error.Text = "ホストのポートは重複できません。"; return; }
+            mappings.Add(new() { WindowsPort = host, ContainerPort = container });
+            hostPort.Text = containerPort.Text = error.Text = "";
+            RefreshMappings();
+        };
+        RefreshMappings();
         StackPanel content = new() { Spacing = 8 };
-        content.Children.Add(help); content.Children.Add(entries); content.Children.Add(error);
+        content.Children.Add(list); content.Children.Add(hostPort); content.Children.Add(containerPort); content.Children.Add(add); content.Children.Add(error);
         ContentDialog dialog = new() { XamlRoot = RootLayout.XamlRoot, Title = "ポート転送", Content = content,
             PrimaryButtonText = "適用", CloseButtonText = "キャンセル", DefaultButton = ContentDialogButton.Primary };
         while (!closing && await dialog.ShowAsync() == ContentDialogResult.Primary) {
-            var mappings = new List<ContainerPortMapping>();
-            bool valid = true;
-            foreach (string line in entries.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
-                string[] parts = line.Split(':', StringSplitOptions.TrimEntries);
-                if (parts.Length != 2 || !int.TryParse(parts[0], out int windowsPort) || !int.TryParse(parts[1], out int containerPort) || windowsPort is < 1 or > 65535 || containerPort is < 1 or > 65535 || mappings.Any(m => m.WindowsPort == windowsPort)) { valid = false; break; }
-                mappings.Add(new() { WindowsPort = windowsPort, ContainerPort = containerPort });
+            if (!string.IsNullOrWhiteSpace(hostPort.Text) || !string.IsNullOrWhiteSpace(containerPort.Text)) {
+                error.Text = "入力したポートを「追加」するか、入力欄を空にしてください。";
+                continue;
             }
-            if (!valid) { error.Text = "各行を「Windows のポート:コンテナのポート」で入力してください。番号は 1～65535、Windows 側は重複不可です。"; continue; }
             try {
                 await EnsureContainerRunningAsync(workspace);
                 await containerGate.WaitAsync();
@@ -244,6 +266,7 @@ public sealed partial class MainWindow
                     workspace.PortMappings = mappings;
                     try { settings.Save(); }
                     catch { workspace.PortMappings = previous; forwarding.Apply(RuntimeFor(workspace), workspace.ContainerId, previous); throw; }
+                    UpdateChatStatus();
                 }
                 finally { containerGate.Release(); }
                 return;

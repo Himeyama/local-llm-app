@@ -50,7 +50,8 @@ internal sealed class TerminalView : Grid, IDisposable
         this.shellReady = shellReady ?? Task.CompletedTask;
         if (containerExecutable != null && containerName != null) {
             shellExecutable = containerExecutable;
-            shellArguments = ["exec", "-it", "--workdir", "/workspace", containerName, "/bin/bash", "--noprofile", "--norc", "-i"];
+            shellArguments = ["exec", "-it", "--workdir", "/workspace", containerName, "/bin/bash", "-c",
+                "exec /bin/bash --noprofile --rcfile <(printf '%s\\n' \"PS1='[\\[\\e[1;32m\\]\\u@\\h\\[\\e[0m\\]:\\[\\e[1;34m\\]\\w\\[\\e[0m\\]]$ '\") -i"];
         }
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
