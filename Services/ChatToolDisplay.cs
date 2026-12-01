@@ -5,7 +5,8 @@ namespace LocalLlm.Gui.Services;
 public static class ChatToolDisplay
 {
     public static bool IsToolTurn(JsonObject message) => message["role"]?.GetValue<string>() == "tool" ||
-        (message["role"]?.GetValue<string>() == "assistant" && message["tool_calls"] is JsonArray { Count: > 0 });
+        (message["role"]?.GetValue<string>() == "assistant" && message["tool_calls"] is JsonArray { Count: > 0 } &&
+         (message["content"] == null || message["content"] is JsonValue value && value.TryGetValue<string>(out var text) && text.Length == 0 || message["content"] is JsonArray { Count: 0 }));
 
     public static string Activity(string name, JsonObject arguments)
     {

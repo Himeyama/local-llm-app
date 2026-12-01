@@ -43,26 +43,27 @@ public sealed partial class MainWindow
         TerminalView? created = null;
         try {
             ChatWorkspace? workspace = WorkspaceFor(session);
-            ContainerRuntime? runtime = null;
-            if (workspace is { IsContainer: true }) {
-                if (!selectedContainers.Contains(workspace.Id)) return;
-                await EnsureContainerRunningAsync(workspace);
-                if (closing || currentChat != session || settings.ConsoleExpanded != true) return;
-                runtime = RuntimeFor(workspace);
-            }
+            if (workspace is { IsContainer: true } && !selectedContainers.Contains(workspace.Id)) return;
             if (CurrentConsole is { } existing && (existing.IsFaulted || !string.Equals(existing.Directory, Path.GetFullPath(session.Workspace), StringComparison.OrdinalIgnoreCase)))
                 RemoveConsole(sessionId);
             if (CurrentConsole == null) {
-                created = new TerminalView(session.Workspace, runtime?.Executable, workspace?.IsContainer == true ? ContainerRuntime.ContainerName(workspace.ContainerId) : null);
+                ContainerRuntime? runtime = workspace is { IsContainer: true } ? RuntimeFor(workspace) : null;
+                Task ready = runtime != null ? EnsureContainerRunningAsync(workspace!) : Task.CompletedTask;
+                created = new TerminalView(session.Workspace, runtime?.Executable, runtime != null ? ContainerRuntime.ContainerName(workspace!.ContainerId) : null, ready);
                 created.Failed += error => { if (!closing) ShowError(error); };
                 consoles.Add(sessionId, created);
                 ConsoleHost.Children.Add(created);
+                foreach (var pair in consoles) pair.Value.Visibility = pair.Key == sessionId ? Visibility.Visible : Visibility.Collapsed;
+                consoleChatId = sessionId;
+                ConsolePanel.Visibility = Visibility.Visible;
+                SetConsoleHeight(double.IsFinite(settings.ConsoleHeight) ? settings.ConsoleHeight : 280);
+                await Task.WhenAll(created.InitializeAsync(), ready);
             }
+            if (closing || currentChat != session || settings.ConsoleExpanded != true) return;
             foreach (var pair in consoles) pair.Value.Visibility = pair.Key == sessionId ? Visibility.Visible : Visibility.Collapsed;
             consoleChatId = sessionId;
             ConsolePanel.Visibility = Visibility.Visible;
             SetConsoleHeight(double.IsFinite(settings.ConsoleHeight) ? settings.ConsoleHeight : 280);
-            if (created != null) await created.InitializeAsync();
             if (!closing && settings.ConsoleExpanded == true && currentChat?.Id == sessionId && ConsolePanel.Visibility == Visibility.Visible) CurrentConsole?.Activate();
         }
         catch (Exception ex) {

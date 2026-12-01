@@ -10,7 +10,9 @@ static async Task Reject(Func<Task> action, string message)
     throw new Exception(message);
 }
 static JsonObject Args(string json) => JsonNode.Parse(json)!.AsObject();
-Assert(ChatToolDisplay.IsToolTurn(Args("{\"role\":\"assistant\",\"content\":\"Trying again\",\"tool_calls\":[{\"id\":\"next\"}]}")), "Assistant explanations with tool calls must stay in the tool group");
+Assert(!ChatToolDisplay.IsToolTurn(Args("{\"role\":\"assistant\",\"content\":\"Trying again\",\"tool_calls\":[{\"id\":\"next\"}]}")), "Assistant explanations must end the tool group even with tool calls");
+Assert(ChatToolDisplay.IsToolTurn(Args("{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"next\"}]}")), "Invisible tool calls must keep consecutive tool results together");
+Assert(!ChatToolDisplay.IsToolTurn(Args("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Next\"}],\"tool_calls\":[{\"id\":\"next\"}]}")), "Assistant content parts must end the tool group");
 Assert(ChatToolDisplay.IsToolTurn(Args("{\"role\":\"tool\",\"content\":\"done\"}")), "Tool results must stay in the tool group");
 Assert(!ChatToolDisplay.IsToolTurn(Args("{\"role\":\"assistant\",\"content\":\"Final answer\"}")) && !ChatToolDisplay.IsToolTurn(Args("{\"role\":\"user\",\"content\":\"Next question\"}")), "Final answers and user messages must end the tool group");
 Assert(ChatToolDisplay.Activity("execute_command", Args("{\"command\":\"git status\\n--short\"}")) == "git status --short を実行中…", "Command activity should show a single-line command");

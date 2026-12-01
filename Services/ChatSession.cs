@@ -102,6 +102,7 @@ public sealed class ChatWorkspace
     // installed tools does not redirect an existing container to another engine.
     public string ContainerEngine { get; set; } = "";
     public string ContainerId { get; set; } = "";
+    public List<ContainerPortMapping> PortMappings { get; set; } = new();
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsContainer => !string.IsNullOrWhiteSpace(ContainerId);
     public bool Expanded { get; set; } = true;

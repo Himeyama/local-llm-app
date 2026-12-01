@@ -410,6 +410,7 @@ public sealed partial class MainWindow
 
     private void UpdateChatStatus()
     {
+        PortForwardButton.Visibility = page == "chat" && currentChat != null && settings.ChatWorkspaces.Any(w => w.Id == currentChat.WorkspaceId && w.IsContainer) ? Visibility.Visible : Visibility.Collapsed;
         if (settings.ChatProvider == "gemini") { ChatStatusText.Text = $"Gemini ｜ トークン: {currentChat?.ContextTokens?.ToString("N0") ?? "—"}"; return; }
         ChatStatusText.Visibility = page == "chat" ? Visibility.Visible : Visibility.Collapsed;
         var used = currentChat?.ContextTokens ?? (currentChat?.Messages.Count == 0 && currentChat.Summary.Length == 0 ? 0 : (int?)null);
@@ -470,7 +471,7 @@ public sealed partial class MainWindow
                 foreach (var item in toolItems) items.Children.Add(item);
                 var content = new Border { BorderThickness = new Thickness(1, 0, 0, 0), BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"], Child = items };
                 var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                header.Children.Add(new FontIcon { Glyph = toolLabels.All(label => label == "検索しました") ? "\uE721" : "\uE756", FontSize = 14 });
+                header.Children.Add(new FontIcon { Glyph = toolLabels.All(label => label == "検索") ? "\uE721" : "\uE756", FontSize = 14 });
                 header.Children.Add(new TextBlock { Text = label, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Noto Sans JP") });
                 var chevron = new FontIcon { Glyph = "\uE76C", FontSize = 10 };
                 header.Children.Add(chevron);
@@ -496,15 +497,16 @@ public sealed partial class MainWindow
                 var result = message["content"]?.GetValue<string>() ?? "";
                 if (message["name"]?.GetValue<string>() == "execute_command") result = ChatCommandExecution.FormatForDisplay(result);
                 if (message["name"]?.GetValue<string>() == "web_search") result = ChatBrowserSearch.FormatForDisplay(result);
-                var detail = MessageText(result);
                 var toolName = message["name"]?.GetValue<string>() ?? "";
+                UIElement detail = toolName is "execute_command" or "read_file" or "web_search" ? MarkdownView.RenderCodeBlock(result, fontSize: 10) : MessageText(result);
                 (string toolLabel, string toolGlyph) = toolName switch
                 {
                     "list_directory" => ("ファイル一覧の取得", "\uE8B7"),
                     "read_file" => ("ファイル読み込み", "\uE8C3"),
                     "write_file" => ("ファイル書き込み", "\uE70F"),
-                    "execute_command" => ("コマンドを実行しました", "\uE756"),
-                    "web_search" => ("検索しました", "\uE721"),
+                    "edit_file" => ("ファイル編集", "\uE70F"),
+                    "execute_command" => ("コマンド実行", "\uE756"),
+                    "web_search" => ("検索", "\uE721"),
                     _ => ("ツール: " + toolName, "\uE756")
                 };
                 var toolPanel = new StackPanel { Spacing = 4 };
@@ -546,7 +548,8 @@ public sealed partial class MainWindow
             {
                 if (text.Length > 0) block.Children.Add(RenderMarkdown(text));
                 if (role == "assistant" && text.Length > 0) block.Children.Add(CreateMessageActions(text, message["display_timestamp"]?.GetValue<string>()));
-                if (toolTurn) toolItems.Add(block); else ChatMessages.Children.Add(block);
+                if (toolTurn) FlushToolItems();
+                ChatMessages.Children.Add(block);
             }
         }
         FlushToolItems();

@@ -257,7 +257,10 @@
           <Button x:Name="EditorEncodingButton" Content="UTF-8" Click="OnEditorEncodingClick" Background="Transparent" BorderThickness="0" Padding="6,0" MinHeight="0" MinWidth="0" FontSize="12" ToolTipService.ToolTip="文字コードを変更" AutomationProperties.Name="文字コードを変更"/>
           <Button x:Name="EditorLineEndingButton" Content="LF" Click="OnEditorLineEndingClick" Background="Transparent" BorderThickness="0" Padding="6,0" MinHeight="0" MinWidth="0" FontSize="12" ToolTipService.ToolTip="改行コードを変更" AutomationProperties.Name="改行コードを変更"/>
         </StackPanel>
-        <TextBlock x:Name="ChatStatusText" Grid.Column="4" Visibility="Collapsed" TextWrapping="NoWrap" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" ToolTipService.ToolTip="直近の推論の入力と生成の合計トークン数 / サーバーの最大コンテキスト数。使用数は応答取得後に更新します。"/>
+        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8">
+          <Button x:Name="PortForwardButton" Content="ポート転送" Click="OnPortForward" Visibility="Collapsed" Background="Transparent" BorderThickness="0" Padding="6,0" MinHeight="0" MinWidth="0" FontSize="12"/>
+          <TextBlock x:Name="ChatStatusText" Visibility="Collapsed" TextWrapping="NoWrap" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" ToolTipService.ToolTip="直近の推論の入力と生成の合計トークン数 / サーバーの最大コンテキスト数。使用数は応答取得後に更新します。"/>
+        </StackPanel>
       </Grid>
     </Border>
     <ScrollViewer x:Name="NotificationScroll" Grid.RowSpan="3" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16,16,16,48" MaxWidth="440" MaxHeight="400" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" Canvas.ZIndex="100">

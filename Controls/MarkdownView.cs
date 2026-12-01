@@ -31,12 +31,7 @@ public sealed class MarkdownView(Action<Uri> openLink)
                 return Text(heading.Inline, heading.Level switch { 1 => 26, 2 => 22, 3 => 19, _ => 16 }, true);
             case ParagraphBlock paragraph: return Text(paragraph.Inline);
             case CodeBlock code:
-                var content = new TextBlock { Text = code.Lines.ToString(), FontFamily = new FontFamily("Cascadia Code, Noto Sans JP"), FontSize = 13,
-                    IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
-                var codePanel = new StackPanel { Spacing = 6 };
-                if (code is FencedCodeBlock fenced && !string.IsNullOrWhiteSpace(fenced.Info)) codePanel.Children.Add(new TextBlock { Text = fenced.Info, FontFamily = new FontFamily("Noto Sans JP"), FontSize = 12, Opacity = 0.65 });
-                codePanel.Children.Add(content);
-                return new Border { Child = codePanel, Background = Surface, CornerRadius = new CornerRadius(8), Padding = new Thickness(12) };
+                return RenderCodeBlock(code.Lines.ToString(), (code as FencedCodeBlock)?.Info);
             case QuoteBlock quote:
                 return new Border { Child = RenderContainer(quote), BorderBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"], BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(12, 4, 0, 4) };
             case ListBlock list:
@@ -70,6 +65,16 @@ public sealed class MarkdownView(Action<Uri> openLink)
             case ContainerBlock container: return RenderContainer(container);
             default: return new TextBlock();
         }
+    }
+
+    public static Border RenderCodeBlock(string text, string? language = null, double fontSize = 13)
+    {
+        var content = new TextBlock { Text = text, FontFamily = new FontFamily("Cascadia Code, Noto Sans JP"), FontSize = fontSize,
+            IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
+        var codePanel = new StackPanel { Spacing = 6 };
+        if (!string.IsNullOrWhiteSpace(language)) codePanel.Children.Add(new TextBlock { Text = language, FontFamily = new FontFamily("Noto Sans JP"), FontSize = 12, Opacity = 0.65 });
+        codePanel.Children.Add(content);
+        return new Border { Child = codePanel, Background = Surface, CornerRadius = new CornerRadius(8), Padding = new Thickness(12) };
     }
 
     private StackPanel RenderContainer(ContainerBlock container)

@@ -6,6 +6,18 @@ if (args.Contains("--startup"))
     Environment.SetEnvironmentVariable("LOCAL_LLM_TEST_DATA_ROOT", Path.Combine(Path.GetTempPath(), "LocalLlmGui-startup-test," + Guid.NewGuid().ToString("N")));
 
 string id = Guid.NewGuid().ToString("N");
+using (var occupied = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)) {
+    occupied.Start();
+    int port = ((System.Net.IPEndPoint)occupied.LocalEndpoint).Port;
+    using var forwarding = new ContainerPortForwarding();
+    var runtime = new ContainerRuntime("podman.exe");
+    try { forwarding.Apply(runtime, id, [new() { WindowsPort = port, ContainerPort = 80 }]); throw new Exception("Occupied port accepted"); }
+    catch (System.Net.Sockets.SocketException) { }
+    try { forwarding.Apply(runtime, id, [new() { WindowsPort = 0, ContainerPort = 80 }]); throw new Exception("Invalid port accepted"); }
+    catch (ArgumentException) { }
+    try { forwarding.Apply(runtime, id, [new() { WindowsPort = 12345, ContainerPort = 80 }, new() { WindowsPort = 12345, ContainerPort = 81 }]); throw new Exception("Duplicate port accepted"); }
+    catch (ArgumentException) { }
+}
 if (ContainerRuntime.ContainerName(id) != "local-llm-gui-" + id) throw new Exception("Incorrect container name");
 if (!ContainerRuntime.WorkspaceDirectory(id).EndsWith(Path.Combine("container-workspaces", id))) throw new Exception("Incorrect workspace path");
 foreach (string invalid in new[] { "../other", "", "other", Guid.NewGuid().ToString() }) {
@@ -64,6 +76,30 @@ ContainerRuntime docker = new("docker.exe", (arguments, _, _) => { calls.Add(str
 await docker.EnsureAvailableAsync(CancellationToken.None);
 if (calls.Count != 0) throw new Exception("Docker must not invoke Podman machine commands");
 Console.WriteLine("PASS: Podman machine auto-start, existing connection, missing machine and Docker handling");
+
+if (args.Contains("--forward-integration")) {
+    ContainerRuntime runtime = ContainerRuntime.Detect() ?? throw new Exception("No container engine");
+    string testId = Guid.NewGuid().ToString("N");
+    string name = ContainerRuntime.ContainerName(testId);
+    bool created = false;
+    try {
+        await runtime.RunCheckedAsync(["create", "--name", name, "--label", ContainerRuntime.Label + "=" + testId,
+            "--entrypoint", "python3", "docker.io/openwebui/open-webui:latest", "-u", "-m", "http.server", "18765", "--bind", "127.0.0.1"], CancellationToken.None, TimeSpan.FromMinutes(2));
+        created = true;
+        await runtime.StartAsync(testId, CancellationToken.None);
+        using var reservation = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        reservation.Start();
+        int port = ((System.Net.IPEndPoint)reservation.LocalEndpoint).Port;
+        reservation.Stop();
+        using var forwarding = new ContainerPortForwarding();
+        forwarding.Apply(runtime, testId, [new() { WindowsPort = port, ContainerPort = 18765 }]);
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        string response = await http.GetStringAsync($"http://127.0.0.1:{port}/");
+        if (!response.Contains("Directory listing for")) throw new Exception("HTTP response was not relayed");
+        Console.WriteLine("PASS: HTTP request and response through container port forwarding");
+    }
+    finally { if (created) await runtime.RemoveAsync(testId, CancellationToken.None); }
+}
 
 if (args.Contains("--integration")) {
     int engineIndex = Array.IndexOf(args, "--engine");

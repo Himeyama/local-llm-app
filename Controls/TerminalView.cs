@@ -13,6 +13,7 @@ internal sealed class TerminalView : Grid, IDisposable
 {
     private const string PageUrl = "https://terminal.local/index.html";
     private readonly WebView2 browser = new();
+    private readonly TextBlock loading = new() { Text = "ターミナルを準備しています…", Margin = new Thickness(16), IsHitTestVisible = false };
     private readonly TabView tabView = new() {
         Margin = new Thickness(0, 8, 0, 0),
         TabWidthMode = TabViewWidthMode.SizeToContent,
@@ -29,6 +30,7 @@ internal sealed class TerminalView : Grid, IDisposable
     public string Directory { get; }
     private readonly string? shellExecutable;
     private readonly IReadOnlyList<string>? shellArguments;
+    private readonly Task shellReady;
     public bool IsFaulted { get; private set; }
     public event Action<string>? Failed;
 
@@ -42,9 +44,10 @@ internal sealed class TerminalView : Grid, IDisposable
         public bool Ready, Closed;
     }
 
-    public TerminalView(string directory, string? containerExecutable = null, string? containerName = null)
+    public TerminalView(string directory, string? containerExecutable = null, string? containerName = null, Task? shellReady = null)
     {
         Directory = Path.GetFullPath(directory);
+        this.shellReady = shellReady ?? Task.CompletedTask;
         if (containerExecutable != null && containerName != null) {
             shellExecutable = containerExecutable;
             shellArguments = ["exec", "-it", "--workdir", "/workspace", containerName, "/bin/bash", "--noprofile", "--norc", "-i"];
@@ -54,6 +57,8 @@ internal sealed class TerminalView : Grid, IDisposable
         SetRow(browser, 1);
         Children.Add(tabView);
         Children.Add(browser);
+        SetRow(loading, 1);
+        Children.Add(loading);
         tabView.AddTabButtonClick += (_, _) => AddTab();
         tabView.TabCloseRequested += (_, args) => CloseNativeTab(args.Tab);
         tabView.SelectionChanged += (_, _) => { if (!changingTabs) Activate(); };
@@ -191,6 +196,7 @@ internal sealed class TerminalView : Grid, IDisposable
         catch (Exception ex) {
             if (!disposed && ex is not OperationCanceledException and not System.Threading.Channels.ChannelClosedException &&
                 (tabId == null || tabs.ContainsKey(tabId))) {
+                loading.Visibility = Visibility.Collapsed;
                 Post(new { type = "status", tabId, text = "\r\n" + ex.Message + "\r\n" });
                 Failed?.Invoke("コンソール: " + ex.Message);
             }
@@ -201,11 +207,15 @@ internal sealed class TerminalView : Grid, IDisposable
     {
         var tab = new TabSession(columns, rows);
         tabs.Add(tabId, tab);
+        try { await shellReady; }
+        catch { return; } // The owner reports container startup errors.
+        if (disposed || tab.Closed) return;
         PowerShellConsole created;
         try { created = await Task.Run(() => new PowerShellConsole(Directory, columns, rows, bytes => WriteOutputAsync(tabId, tab, bytes), shellExecutable, shellArguments)); }
         catch when (disposed || tab.Closed) { return; }
         if (disposed || tab.Closed) { created.Dispose(); return; }
         tab.Shell = created;
+        loading.Visibility = Visibility.Collapsed;
         created.Resize(tab.Columns, tab.Rows);
         created.Exited += code => DispatcherQueue.TryEnqueue(() => {
             if (!disposed && !tab.Closed) Post(new { type = "status", tabId, text = $"\r\n[ターミナル終了: {code} — 新しいタブを開いてください]\r\n" });
