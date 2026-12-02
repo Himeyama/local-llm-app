@@ -19,6 +19,25 @@ Assert(ChatToolDisplay.Activity("execute_command", Args("{\"command\":\"git stat
 Assert(ChatToolDisplay.Activity("read_file", Args("{\"path\":\"notes/a.txt\"}")) == "notes/a.txt を読み込み中…", "File activity should show the path");
 Assert(ChatToolDisplay.Activity("write_file", Args("{\"path\":\"a.txt\",\"content\":\"secret\"}")) == "a.txt を書き込み中…", "Write activity should not expose file content");
 Assert(ChatToolDisplay.Activity("web_search", Args("{\"query\":\"hello world\"}")) == "https://search.yahoo.co.jp/search?p=hello+world&ei=UTF-8 を検索中…", "Search activity should show its search URL");
+var displayArgs = Args("{\"path\":\"a.txt\",\"old_text\":\"old\\nline\",\"new_text\":\"new\\nline\"}");
+var displayCalls = new[] { new JsonObject { ["tool_calls"] = new JsonArray { new JsonObject { ["id"] = "edit", ["function"] = new JsonObject { ["arguments"] = displayArgs.ToJsonString() } } } } };
+Assert(ChatToolDisplay.Arguments(displayCalls, "edit")?["path"]?.GetValue<string>() == "a.txt", "Tool call arguments must be matched by ID");
+var editSections = ChatToolDisplay.Sections("edit_file", "saved\n変更開始行: 12", displayArgs);
+Assert(editSections[0].Content == "a.txt" && editSections[1].Heading == "差分" && editSections[1].Language == "diff" && editSections[1].StartLine == 12 && editSections[1].Content == "- old\n- line\n+ new\n+ line", "File edits must display their path, starting line and diff");
+Assert(!ChatToolDisplay.Sections("edit_file", "ツール失敗: missing", displayArgs).Any(s => s.Language == "diff"), "Failed edits must not display a successful diff");
+var commandSections = ChatToolDisplay.Sections("execute_command", "{\"stdout\":\"a\\nb\",\"stderr\":\"error\",\"exit_code\":7,\"timed_out\":false}", null);
+Assert(commandSections.Count == 3 && commandSections[0].Content == "a\nb" && commandSections[1].Content == "error" && commandSections[2].Content == "7", "Command output streams and exit code must be separate");
+var emptyStreams = ChatToolDisplay.Sections("execute_command", "{\"stdout\":\"\",\"stderr\":\"\",\"exit_code\":0}", null);
+Assert(emptyStreams.Count == 1 && emptyStreams[0].Heading == "終了コード", "Empty output streams must be omitted while retaining the exit code");
+var stderrOnly = ChatToolDisplay.Sections("execute_command", "{\"stdout\":\"\",\"stderr\":\"error\",\"exit_code\":1}", null);
+Assert(stderrOnly.Count == 2 && stderrOnly[0].Heading == "標準エラー出力", "A nonempty stream must remain visible when the other is empty");
+var webSections = ChatToolDisplay.Sections("web_read", "Source: https://example.com/final\n<html>page</html>", Args("{\"url\":\"https://example.com\"}"));
+Assert(webSections[0].Content == "https://example.com/final" && webSections[1].Content == "<html>page</html>", "Web display must preserve the final URL and source");
+var searchSections = ChatToolDisplay.Sections("search_files", "notes/a.txt:2: world", Args("{\"query\":\"world\"}"));
+Assert(searchSections.Count == 2 && searchSections[0].Heading == "検索内容" && searchSections[0].Content == "world" && searchSections[1].Heading == "検索結果" && searchSections[1].Content == "notes/a.txt:2: world", "File search must display its query and results separately");
+var listingSections = ChatToolDisplay.Sections("list_directory", "{\"path\":\"s3-web\",\"entries\":[{\"name\":\"README.md\",\"type\":\"file\"},{\"name\":\"src\",\"type\":\"directory\"}],\"total_entries\":3,\"next_offset\":2}", null);
+Assert(listingSections[0].Content == "s3-web" && listingSections[1].Content.Contains("[ファイル] README.md") && listingSections[1].Content.Contains("[フォルダー] src") && listingSections[1].Content.Contains("全 3 件") && listingSections[1].Content.Contains("開始位置: 2"), "Directory listings must show readable entries and pagination");
+Assert(ChatToolDisplay.Sections("list_directory", "ツール失敗: missing", null)[0].Content == "ツール失敗: missing", "Listing errors must remain visible");
 var originalUiCulture = System.Globalization.CultureInfo.CurrentUICulture;
 try {
     System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("ja-JP");
@@ -104,6 +123,7 @@ try
     Assert(await tools.ExecuteAsync("read_file", Args("{\"path\":\"notes/a.txt\"}"), default) == "こんにちは\nworld", "UTF-8 create/read failed");
     Assert((await tools.ExecuteAsync("search_files", Args("{\"query\":\"world\"}"), default)).Contains("a.txt:2"), "Content search lost line number");
     var edit = await tools.ExecuteAsync("edit_file", Args("{\"path\":\"notes/a.txt\",\"old_text\":\"world\",\"new_text\":\"世界\"}"), default);
+    Assert(edit.Contains("変更開始行: 2"), "Edit results must report the actual starting line");
     Assert(File.ReadAllText(Path.Combine(root, "notes/a.txt")) == "こんにちは\n世界", "Edit failed");
     var containerTools = new ChatTools(root, false, true, Path.Combine(root, "chat-backups"), allowCommands: true, containerExecutable: "podman.exe", containerId: Guid.NewGuid().ToString("N"));
     Assert(containerTools.WorkspaceDescription == "/workspace", "Container workspace must be described with its Linux path");

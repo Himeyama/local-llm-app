@@ -67,13 +67,57 @@ public sealed class MarkdownView(Action<Uri> openLink)
         }
     }
 
-    public static Border RenderCodeBlock(string text, string? language = null, double fontSize = 13)
+    public static Border RenderCodeBlock(string text, string? language = null, double fontSize = 13, int? startLine = null, bool toolDiff = false)
     {
-        var content = new TextBlock { Text = text, FontFamily = new FontFamily("Cascadia Code, Noto Sans JP"), FontSize = fontSize,
+        var content = new TextBlock { FontFamily = new FontFamily("Cascadia Code, Noto Sans JP"), FontSize = fontSize,
             IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
         var codePanel = new StackPanel { Spacing = 6 };
-        if (!string.IsNullOrWhiteSpace(language)) codePanel.Children.Add(new TextBlock { Text = language, FontFamily = new FontFamily("Noto Sans JP"), FontSize = 12, Opacity = 0.65 });
-        codePanel.Children.Add(content);
+        if (string.Equals(language, "diff", StringComparison.OrdinalIgnoreCase))
+        {
+            var colored = new List<(Run Run, bool Added)>();
+            var gutter = new TextBlock { FontFamily = content.FontFamily, FontSize = fontSize, IsTextSelectionEnabled = false, TextWrapping = TextWrapping.NoWrap };
+            content.TextWrapping = TextWrapping.NoWrap;
+            var lines = text.Split('\n');
+            int oldLine = startLine ?? 1, newLine = startLine ?? 1;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var line = lines[i].TrimEnd('\r');
+                string prefix = "      ";
+                bool change = line.StartsWith('-') || line.StartsWith('+');
+                if (change)
+                {
+                    int number = line[0] == '-' ? oldLine++ : newLine++;
+                    prefix = number.ToString().PadLeft(5) + " " + line[0] + " ";
+                }
+                string newline = i + 1 < lines.Length ? "\n" : "";
+                var gutterRun = new Run { Text = prefix + newline };
+                string body = change ? line[1..] : line;
+                if (change && toolDiff && body.StartsWith(' ')) body = body[1..];
+                var run = new Run { Text = body + newline };
+                if (change) { colored.Add((run, line[0] == '+')); colored.Add((gutterRun, line[0] == '+')); }
+                gutter.Inlines.Add(gutterRun);
+                content.Inlines.Add(run);
+            }
+            void UpdateColors()
+            {
+                var dark = content.ActualTheme == ElementTheme.Dark;
+                var added = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(255, 124, 222, 150) : Windows.UI.Color.FromArgb(255, 19, 115, 51));
+                var removed = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(255, 255, 145, 145) : Windows.UI.Color.FromArgb(255, 180, 35, 40));
+                foreach (var (run, isAdded) in colored) run.Foreground = isAdded ? added : removed;
+            }
+            content.ActualThemeChanged += (_, _) => UpdateColors();
+            UpdateColors();
+            if (!toolDiff) codePanel.Children.Add(new TextBlock { Text = "差分", FontFamily = new FontFamily("Noto Sans JP"), FontSize = 12, Opacity = 0.65 });
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            row.Children.Add(gutter); row.Children.Add(content);
+            codePanel.Children.Add(new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        }
+        else
+        {
+            content.Text = text;
+            if (!string.IsNullOrWhiteSpace(language)) codePanel.Children.Add(new TextBlock { Text = language, FontFamily = new FontFamily("Noto Sans JP"), FontSize = 12, Opacity = 0.65 });
+            codePanel.Children.Add(content);
+        }
         return new Border { Child = codePanel, Background = Surface, CornerRadius = new CornerRadius(8), Padding = new Thickness(12) };
     }
 

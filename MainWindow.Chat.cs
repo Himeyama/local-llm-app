@@ -500,18 +500,24 @@ public sealed partial class MainWindow
             if (role == "tool")
             {
                 var result = message["content"]?.GetValue<string>() ?? "";
-                if (message["name"]?.GetValue<string>() == "execute_command") result = ChatCommandExecution.FormatForDisplay(result);
-                if (message["name"]?.GetValue<string>() == "web_search") result = ChatBrowserSearch.FormatForDisplay(result);
                 var toolName = message["name"]?.GetValue<string>() ?? "";
-                UIElement detail = toolName is "execute_command" or "read_file" or "web_search" ? MarkdownView.RenderCodeBlock(result, fontSize: 10) : MessageText(result);
+                var detail = new StackPanel { Spacing = 6 };
+                var arguments = ChatToolDisplay.Arguments(currentChat.Messages, message["tool_call_id"]?.GetValue<string>());
+                foreach (var section in ChatToolDisplay.Sections(toolName, result, arguments))
+                {
+                    detail.Children.Add(new TextBlock { Text = section.Heading, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
+                    detail.Children.Add(MarkdownView.RenderCodeBlock(section.Content, section.Language, fontSize: 10, startLine: section.StartLine, toolDiff: section.Language == "diff"));
+                }
                 (string toolLabel, string toolGlyph) = toolName switch
                 {
                     "list_directory" => ("ファイル一覧の取得", "\uE8B7"),
+                    "search_files" => ("ファイル検索", "\uE721"),
                     "read_file" => ("ファイル読み込み", "\uE8C3"),
                     "write_file" => ("ファイル書き込み", "\uE70F"),
                     "edit_file" => ("ファイル編集", "\uE70F"),
                     "execute_command" => ("コマンド実行", "\uE756"),
                     "web_search" => ("検索", "\uE721"),
+                    "web_read" => ("ウェブ参照", "\uE774"),
                     _ => ("ツール: " + toolName, "\uE756")
                 };
                 var toolPanel = new StackPanel { Spacing = 4 };
