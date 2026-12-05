@@ -242,6 +242,22 @@ public sealed partial class MainWindow
         if (sender is Button { DataContext: TreeViewNode { Content: ChatWorkspace workspace } }) Execute(() => CreateChat(workspace));
     }
 
+    private void OnSessionDeleteButtonLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button) button.Visibility = button.DataContext is TreeViewNode { Content: ChatSession } ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnSessionDeleteButtonDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
+    {
+        sender.Visibility = e.NewValue is TreeViewNode { Content: ChatSession } ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnSessionDeleteButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TreeViewNode { Content: ChatSession session } })
+            await DeleteChatAsync(session);
+    }
+
     private async Task DeleteWorkspaceSessionsAsync(ChatWorkspace workspace)
     {
         if (chatCancellation != null || handlingChatCommand || !settings.ChatWorkspaces.Contains(workspace)) return;
