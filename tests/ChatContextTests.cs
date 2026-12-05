@@ -37,11 +37,12 @@ using (var handler = new ContextHandler()) using (var http = new HttpClient(hand
 }
 
 // Explicit budgets work even when the model template ignores reasoning_effort.
-foreach (var (effort, budget) in new[] { ("low", (int?)1536), ("medium", (int?)4096), ("xhigh", (int?)null), ("none", (int?)null) }) {
+foreach (var (effort, budget) in new[] { ("low", (int?)1536), ("medium", (int?)4096), ("high", (int?)null), ("xhigh", (int?)null), ("none", (int?)null) }) {
     using var handler = new ContextHandler(); using var http = new HttpClient(handler);
     handler.Replies.Enqueue((HttpStatusCode.OK, Reply("partial", "length")));
     handler.Replies.Enqueue((HttpStatusCode.OK, Reply("done")));
     await new ChatClient(http).GenerateAsync(History(1), tools, new Quiet(), () => { }, default, effort);
+    Check(handler.Requests[0]["reasoning_effort"]?.GetValue<string>() == effort, "Incorrect reasoning effort for " + effort);
     Check(handler.Requests[0]["reasoning_budget_tokens"]?.GetValue<int>() == budget, "Incorrect reasoning budget for " + effort);
     Check(handler.Requests[1]["reasoning_effort"]!.GetValue<string>() == "none" && handler.Requests[1]["reasoning_budget_tokens"] == null, "Continuation must disable reasoning without a budget");
 }

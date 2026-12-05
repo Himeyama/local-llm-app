@@ -8,5 +8,6 @@
   <ItemGroup>
     <Compile Include="../../Services/Settings.cs" Link="Settings.cs" />
     <Compile Include="../../Services/ChatSession.cs" Link="ChatSession.cs" />
+    <Compile Include="../../Services/ContainerRuntime.cs;../../Services/ContainerPortForwarding.cs" />
   </ItemGroup>
 </Project>

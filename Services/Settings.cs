@@ -17,7 +17,7 @@ public sealed class Settings
     public string ServerExe { get; set; } = DefaultServerExe;
     public int ContextSize { get; set; } = 131072;
     public int Threads { get; set; } = 12;
-    public int MtpDraftTokens { get; set; } = 0;
+    public LlamaCppSettings LlamaCpp { get; set; } = new();
     public bool ServerLanAccess { get; set; } = false;
     public string CliWorkingDirectory { get; set; } = "";
     public bool ChatWebEnabled { get; set; } = true;
@@ -87,7 +87,38 @@ public sealed class Settings
     {
         var path = Path.Combine(DataDirectory, "settings.json");
         if (!File.Exists(path)) return new();
-        return JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new();
+        return Deserialize(File.ReadAllText(path));
+    }
+    internal static Settings Deserialize(string json)
+    {
+        using JsonDocument document = JsonDocument.Parse(json);
+        Settings settings = document.Deserialize<Settings>() ?? new();
+        if (document.RootElement.ValueKind != JsonValueKind.Object) return settings;
+        settings.LlamaCpp ??= new();
+        if (document.RootElement.TryGetProperty(nameof(LlamaCpp), out JsonElement llamaCpp))
+        {
+            if (settings.LlamaCpp.ChatReasoningOverride is null
+                && llamaCpp.ValueKind == JsonValueKind.Object
+                && llamaCpp.TryGetProperty("ReasoningEffort", out JsonElement effort)
+                && effort.ValueKind == JsonValueKind.String
+                && effort.GetString() is ("low" or "medium" or "xhigh") and string legacyEffort)
+                settings.LlamaCpp.ChatReasoningOverride = legacyEffort;
+        }
+        else if (!IsNativeServer(settings.ServerExe))
+        {
+            if (document.RootElement.TryGetProperty(nameof(ContextSize), out _))
+                settings.LlamaCpp.ContextSize = settings.ContextSize;
+            if (document.RootElement.TryGetProperty(nameof(LlamaCppSettings.MtpDraftTokens), out JsonElement mtp)
+                && mtp.ValueKind == JsonValueKind.Number && mtp.TryGetInt32(out int draftTokens))
+                settings.LlamaCpp.MtpDraftTokens = draftTokens;
+        }
+        return settings;
+    }
+
+    public static bool IsNativeServer(string? executable)
+    {
+        string path = Environment.ExpandEnvironmentVariables(UnquotePath(executable));
+        return path.Length == 0 || Path.GetFileName(path).Equals("local-rocm.exe", StringComparison.OrdinalIgnoreCase);
     }
     public void Save()
     {
@@ -106,4 +137,20 @@ public sealed class Settings
         // Published applications keep scripts and assets beside the executable.
         return Path.GetFullPath(start);
     }
+}
+
+public sealed class LlamaCppSettings
+{
+    public const string DefaultChatReasoningEffort = "high";
+    public int ContextSize { get; set; } = 65536;
+    public int ParallelSlots { get; set; } = 1;
+    public int BatchSize { get; set; } = 2048;
+    public int MicroBatchSize { get; set; } = 2048;
+    public int MtpDraftTokens { get; set; } = 2;
+    public string FlashAttention { get; set; } = "on";
+    public string KeyCacheType { get; set; } = "f16";
+    public string ValueCacheType { get; set; } = "f16";
+    public bool CachePrompt { get; set; } = true;
+    public bool UseJinja { get; set; } = true;
+    public string? ChatReasoningOverride { get; set; }
 }

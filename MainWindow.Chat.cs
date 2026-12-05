@@ -420,7 +420,7 @@ public sealed partial class MainWindow
         ChatStatusText.Visibility = page == "chat" ? Visibility.Visible : Visibility.Collapsed;
         var used = currentChat?.ContextTokens ?? (currentChat?.Messages.Count == 0 && currentChat.Summary.Length == 0 ? 0 : (int?)null);
         var percentage = used is >= 0 && maximumChatContext is > 0 ? (100d * used.Value / maximumChatContext.Value).ToString("0.#") : "—";
-        ChatStatusText.Text = $"コンテキスト: {used?.ToString("N0") ?? "—"} / {maximumChatContext?.ToString("N0") ?? "—"} トークン ({percentage} %) ｜ 推論: {ChatContextUsage.ReasoningLabel(settings.ChatReasoningEffort)}";
+        ChatStatusText.Text = $"コンテキスト: {used?.ToString("N0") ?? "—"} / {maximumChatContext?.ToString("N0") ?? "—"} トークン ({percentage} %) ｜ 推論: {ChatContextUsage.ReasoningLabel(EffectiveChatReasoningEffort)}";
     }
 
     private void RenderConversation()
@@ -749,16 +749,32 @@ public sealed partial class MainWindow
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
+    bool UsesLlamaCppForChat => settings.ChatProvider == "local" && !Settings.IsNativeServer(settings.ServerExe);
+
+    string EffectiveChatReasoningEffort => UsesLlamaCppForChat
+        ? settings.LlamaCpp.ChatReasoningOverride ?? LlamaCppSettings.DefaultChatReasoningEffort
+        : settings.ChatReasoningEffort;
+
     private async void OnChatReasoningSettings(object sender, RoutedEventArgs e)
     {
         if (chatCancellation != null) return;
         try
         {
-            var levels = new ComboBox { Header = "推論レベル", HorizontalAlignment = HorizontalAlignment.Stretch };
-            foreach (var (label, value) in new[] { (settings.ChatProvider == "gemini" ? "最小（完全にはオフにできません）" : "オフ", "none"), ("低", "low"), ("中", "medium"), ("最高", "xhigh") })
+            bool useLlamaCpp = UsesLlamaCppForChat;
+            string? previous = useLlamaCpp ? settings.LlamaCpp.ChatReasoningOverride : settings.ChatReasoningEffort;
+            string selected = EffectiveChatReasoningEffort;
+            ComboBox levels = new() { Header = "推論レベル", HorizontalAlignment = HorizontalAlignment.Stretch };
+            List<(string Label, string Value)> choices =
+            [
+                (settings.ChatProvider == "gemini" ? "最小（完全には無効にできません）" : "無効", "none"),
+                ("低", "low"), ("中", "medium"), ("最高", "xhigh")
+            ];
+            if (useLlamaCpp) choices.Insert(3, ("高", "high"));
+            foreach ((string label, string value) in choices)
             {
-                var item = new ComboBoxItem { Content = label, Tag = value }; levels.Items.Add(item);
-                if (value == settings.ChatReasoningEffort) levels.SelectedItem = item;
+                ComboBoxItem item = new() { Content = label, Tag = value };
+                levels.Items.Add(item);
+                if (value == selected) levels.SelectedItem = item;
             }
             if (levels.SelectedItem == null) levels.SelectedIndex = 3;
             var error = new TextBlock { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
@@ -767,15 +783,23 @@ public sealed partial class MainWindow
             var dialog = new ContentDialog { XamlRoot = RootLayout.XamlRoot, Title = "推論設定", Content = content,
                 PrimaryButtonText = "保存", CloseButtonText = "キャンセル", DefaultButton = ContentDialogButton.Primary };
             dialog.PrimaryButtonClick += (_, args) => {
-                var previous = settings.ChatReasoningEffort;
                 try
                 {
-                    var item = levels.SelectedItem as ComboBoxItem ?? throw new ArgumentException("推論レベルを選択してください。");
-                    settings.ChatReasoningEffort = (string)item.Tag; settings.Save();
+                    ComboBoxItem item = levels.SelectedItem as ComboBoxItem ?? throw new ArgumentException("推論レベルを選択してください。");
+                    if (useLlamaCpp) settings.LlamaCpp.ChatReasoningOverride = item.Tag as string;
+                    else if (item.Tag is string value) settings.ChatReasoningEffort = value;
+                    settings.Save();
                     ToolTipService.SetToolTip(ChatReasoningButton, "推論レベル: " + item.Content);
                     UpdateChatStatus();
                 }
-                catch (Exception ex) { settings.ChatReasoningEffort = previous; args.Cancel = true; error.Text = ex.Message; error.Visibility = Visibility.Visible; }
+                catch (Exception ex)
+                {
+                    if (useLlamaCpp) settings.LlamaCpp.ChatReasoningOverride = previous;
+                    else if (previous is not null) settings.ChatReasoningEffort = previous;
+                    args.Cancel = true;
+                    error.Text = ex.Message;
+                    error.Visibility = Visibility.Visible;
+                }
             };
             await dialog.ShowAsync();
         }
@@ -922,7 +946,7 @@ public sealed partial class MainWindow
                 chatCancellation = cancellation;
                 UpdateChatControls(); SetChatActivity("会話を圧縮しています…");
                 var progress = new Progress<ChatProgress>(_ => { if (!closing && chatCancellation == cancellation) SetChatActivity("会話を圧縮しています…"); });
-                replacement = await Task.Run(() => ChatCommands.CompressAsync(session, new ChatClient(chatHttp), progress, cancellation.Token, settings.ChatReasoningEffort));
+                replacement = await Task.Run(() => ChatCommands.CompressAsync(session, new ChatClient(chatHttp), progress, cancellation.Token, EffectiveChatReasoningEffort));
                 cancellation.Token.ThrowIfCancellationRequested();
             }
             // Save the replacement before changing the visible session.
@@ -1011,7 +1035,7 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("画像入力が無効のため、スクリーンショットをモデルに送信できません。");
                 return await FileEditor.ExecuteBrowserAsync(args, ct);
             }, containerExecutable: containerRuntime?.Executable, containerId: chatWorkspace?.IsContainer == true ? chatWorkspace.ContainerId : null);
-            var reasoningEffort = settings.ChatReasoningEffort;
+            var reasoningEffort = EffectiveChatReasoningEffort;
             // Generation owns a separate transcript; the UI receives stable snapshots.
             generationSession = new ChatSession { Id = session.Id, Title = session.Title, Workspace = session.Workspace, WorkspaceId = session.WorkspaceId,
                 Summary = session.Summary, CompactedMessageCount = session.CompactedMessageCount, ContextTokens = session.ContextTokens,

@@ -31,7 +31,7 @@ hsis と Node.js の初回取得、NuGet の復元にはネットワーク接続
 ```powershell
 .\Build-Installer.ps1
 # アプリのバージョンを指定する場合
-.\Build-Installer.ps1 -Version 0.17.0
+.\Build-Installer.ps1 -Version 0.18.0
 # ネイティブ推論サーバーを同梱する場合
 .\Build-Installer.ps1 -ServerExe .\runtime\native\local-rocm.exe
 # ファイルピッカーで推論サーバーを選択する場合

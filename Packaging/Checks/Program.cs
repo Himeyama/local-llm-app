@@ -8,7 +8,8 @@ static void Check(bool condition, string message)
 
 var fresh = new Settings();
 Check(fresh.ServerExe == @"runtime\native\local-rocm.exe", "New installs must use the Rust backend");
-Check(fresh.MtpDraftTokens == 0, "MTP must default to disabled");
+Check(fresh.LlamaCpp.MtpDraftTokens == 2 && fresh.LlamaCpp.ContextSize == 65536,
+    "The optional llama.cpp backend must receive the benchmark defaults");
 Check(!fresh.ServerLanAccess && fresh.ContextSize >= 65536, "Keep localhost and minimum context defaults");
 var legacy = JsonSerializer.Deserialize<Settings>("{}")!;
 Check(legacy.ServerExe == fresh.ServerExe, "Missing settings must receive the new backend default");

@@ -73,7 +73,7 @@ Assert(ChatContextUsage.Maximum(Args("{}")) == null, "Unavailable maximum must r
 Assert(ChatContextUsage.Total(Args("{\"prompt_tokens\":90,\"completion_tokens\":10}")) == 100, "Split token usage not summed");
 Assert(ChatContextUsage.Total(Args("{\"total_tokens\":-1}")) == null, "Negative token usage accepted");
 Assert(ChatContextUsage.Total(Args("{\"prompt_tokens\":2147483647,\"completion_tokens\":1}")) == null, "Overflow token usage accepted");
-Assert(new[] { "none", "low", "medium", "xhigh" }.Select(ChatContextUsage.ReasoningLabel).SequenceEqual(new[] { "オフ", "低", "中", "最高" }), "Reasoning labels incorrect");
+Assert(new[] { "none", "low", "medium", "high", "xhigh" }.Select(ChatContextUsage.ReasoningLabel).SequenceEqual(new[] { "無効", "低", "中", "高", "最高" }), "Reasoning labels incorrect");
 Assert(ChatCommands.Parse(" /clear ") == "clear" && ChatCommands.Parse("/compress") == "compress" && ChatCommands.Parse("/compact") == "compress", "Chat command aliases incorrect");
 Assert(ChatCommands.Parse("/clear something") == null && ChatCommands.Parse("通常の会話") == null, "Ordinary messages interpreted as commands");
 

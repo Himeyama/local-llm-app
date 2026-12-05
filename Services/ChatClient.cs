@@ -10,7 +10,7 @@ public sealed class ChatClient(HttpClient client)
 {
     public async Task GenerateAsync(ChatSession session, ChatTools tools, IProgress<ChatProgress> progress, Action save, CancellationToken ct, string reasoningEffort = "xhigh", bool allowTools = true)
     {
-        if (reasoningEffort is not ("none" or "low" or "medium" or "xhigh")) throw new ArgumentException("未対応の推論レベルです。");
+        if (reasoningEffort is not ("none" or "low" or "medium" or "high" or "xhigh")) throw new ArgumentException("未対応の推論レベルです。");
         string runtimeEnvironment = allowTools ? await tools.RuntimeEnvironmentAsync(ct) + "\n" : "";
         using var propsResponse = await client.GetAsync("http://127.0.0.1:9931/props", ct);
         propsResponse.EnsureSuccessStatusCode();

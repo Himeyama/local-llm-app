@@ -39,6 +39,36 @@ param(
     [ValidateRange(0, 16)]
     [int]$MtpDraftTokens = 2,
 
+    [ValidateRange(1, 512)]
+    [int]$ParallelSlots = 1,
+
+    [ValidateRange(1, 1000000)]
+    [int]$BatchSize = 2048,
+
+    [ValidateRange(1, 1000000)]
+    [int]$MicroBatchSize = 2048,
+
+    [ValidateSet('on', 'off', 'auto')]
+    [string]$FlashAttention = 'on',
+
+    [ValidateSet('f16', 'q8_0')]
+    [string]$KeyCacheType = 'f16',
+
+    [ValidateSet('f16', 'q8_0')]
+    [string]$ValueCacheType = 'f16',
+
+    [ValidateSet('on', 'off')]
+    [string]$CachePrompt = 'on',
+
+    [ValidateSet('on', 'off')]
+    [string]$UseJinja = 'on',
+
+    [ValidateSet('low', 'medium', 'high', 'xhigh')]
+    [string]$ReasoningEffort = 'high',
+
+    [ValidateSet('auto', 'deepseek', 'none')]
+    [string]$ReasoningFormat = 'deepseek',
+
     [ValidateNotNullOrEmpty()]
     [string]$ModelPath = 'models\Qwen3.8-27B-Uncensored\Qwen3.8-27B-Uncensored-Q4_K_M.gguf',
 
@@ -65,7 +95,7 @@ if ($RemainingArguments.Count -gt 0) {
         Write-Error "未対応の追加引数です: $remainingArgumentText"
         exit 1
     }
-    Write-Verbose '既定で最大推論強度を使用するため、指定された --effort max は無視します。'
+    Write-Verbose '推論強度は -ReasoningEffort で指定します。 --effort max は無視します。'
 }
 
 if ($Help) {
@@ -108,6 +138,15 @@ if ([IO.Path]::GetFileName($ServerExe) -ieq 'local-rocm.exe') {
     & $ServerExe serve $modelPath $RocmBin ([string]$ContextSize) $nativeHost '9931'
     exit $LASTEXITCODE
 }
+if (-not $PSBoundParameters.ContainsKey('ContextSize')) { $ContextSize = 65536 }
+if ($MicroBatchSize -gt $BatchSize) {
+    Write-Error 'マイクロバッチサイズはバッチサイズ以下にしてください。'
+    exit 1
+}
+if ($ValueCacheType -eq 'q8_0' -and $FlashAttention -eq 'off') {
+    Write-Error 'V キャッシュを Q8 にするには Flash Attention を有効または自動にしてください。'
+    exit 1
+}
 if ($mmprojPath -and -not (Test-Path -LiteralPath $mmprojPath -PathType Leaf)) {
     Write-Error "画像入力用 mmproj が見つかりません: $mmprojPath"
     exit 1
@@ -118,22 +157,23 @@ if (Get-NetTCPConnection -LocalPort 9931 -State Listen -ErrorAction SilentlyCont
 }
 
 $listenAddress = if ($LanAccess) { '0.0.0.0' } else { '127.0.0.1' }
+$promptCacheFlag = if ($CachePrompt -eq 'on') { '--cache-prompt' } else { '--no-cache-prompt' }
+$jinjaFlag = if ($UseJinja -eq 'on') { '--jinja' } else { '--no-jinja' }
 $serverArgs = @(
     '-m', $modelPath,
     '--alias', $modelAlias,
-    '-ngl', '99',
     '-c', [string]$ContextSize,
-    '-np', '1',
-    '-b', '2048',
-    '-ub', '512',
-    '-fa', 'on',
-    '-ctk', 'q8_0',
-    '-ctv', 'q8_0',
-    '--cache-prompt',
+    '-np', [string]$ParallelSlots,
+    '-b', [string]$BatchSize,
+    '-ub', [string]$MicroBatchSize,
+    '-fa', $FlashAttention,
+    '-ctk', $KeyCacheType,
+    '-ctv', $ValueCacheType,
+    $promptCacheFlag,
+    $jinjaFlag,
     '--reasoning', 'on',
-    # The Qwen chat template accepts xhigh/medium/low, not Claude Code's
-    # public max spelling. xhigh is the template's highest reasoning level.
-    '--reasoning-effort', 'xhigh',
+    '--reasoning-effort', $ReasoningEffort,
+    '--reasoning-format', $ReasoningFormat,
     '-t', [string]$Threads,
     '-tb', [string]$Threads,
     '--host', $listenAddress,
@@ -152,11 +192,10 @@ if ($mmprojPath -and $modelAlias -eq 'Qwen3.8-27B-Uncensored-Q4_K_M') {
 if ($MtpDraftTokens -gt 0) {
     $serverArgs += @(
         '--spec-type', 'draft-mtp',
-        '--spec-draft-n-max', [string]$MtpDraftTokens,
-        '--spec-draft-ngl', '99'
+        '--spec-draft-n-max', [string]$MtpDraftTokens
     )
 }
 
-Write-Host "ROCm llama-server を起動します（コンテキスト: $ContextSize / threads: $Threads / MTP draft: $MtpDraftTokens / host: $listenAddress / reasoning: xhigh / webui: off）..." -ForegroundColor Cyan
+Write-Host "ROCm llama-server を起動します（コンテキスト: $ContextSize / バッチ: $BatchSize / マイクロバッチ: $MicroBatchSize / MTP draft: $MtpDraftTokens / host: $listenAddress / reasoning: $ReasoningEffort）..." -ForegroundColor Cyan
 & $ServerExe @serverArgs
 exit $LASTEXITCODE

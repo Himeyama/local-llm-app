@@ -21,5 +21,5 @@ public static class ChatContextUsage
         return null;
     }
 
-    public static string ReasoningLabel(string effort) => effort switch { "none" => "オフ", "low" => "低", "medium" => "中", "xhigh" => "最高", _ => "—" };
+    public static string ReasoningLabel(string effort) => effort switch { "none" => "無効", "low" => "低", "medium" => "中", "high" => "高", "xhigh" => "最高", _ => "—" };
 }

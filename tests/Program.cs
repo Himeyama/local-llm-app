@@ -110,6 +110,18 @@ try
         "Shared pane boundaries and expansion preferences must survive serialization");
     var lanSettings = System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(new Settings { ServerLanAccess = true }))!;
     Assert(lanSettings.ServerLanAccess, "LAN access preference must survive serialization");
+    var llamaDefaults = new Settings().LlamaCpp;
+    Assert(llamaDefaults.ContextSize == 65536 && llamaDefaults.MtpDraftTokens == 2 && llamaDefaults.MicroBatchSize == 2048
+        && LlamaCppSettings.DefaultChatReasoningEffort == "high", "The llama.cpp profile must default to the benchmark settings");
+    var oldReasoning = Settings.Deserialize("""{"LlamaCpp":{"ReasoningEffort":"low"}}""");
+    Assert(oldReasoning.LlamaCpp.ChatReasoningOverride == "low", "The previous server GUI choice must carry over to chat");
+    var explicitChat = Settings.Deserialize("""{"LlamaCpp":{"ReasoningEffort":"low","ChatReasoningOverride":"xhigh"}}""");
+    Assert(explicitChat.LlamaCpp.ChatReasoningOverride == "xhigh", "An explicit chat choice must take precedence");
+    var oldLlama = Settings.Deserialize("""{"ServerExe":"llama-server.exe","ContextSize":262144,"MtpDraftTokens":0}""");
+    Assert(oldLlama.LlamaCpp.ContextSize == 262144 && oldLlama.LlamaCpp.MtpDraftTokens == 0, "Existing llama.cpp context and MTP choices must survive migration");
+    var oldNative = Settings.Deserialize("""{"ContextSize":262144,"MtpDraftTokens":0}""");
+    Assert(oldNative.ContextSize == 262144 && oldNative.LlamaCpp.ContextSize == 65536 && oldNative.LlamaCpp.MtpDraftTokens == 2,
+        "Native settings must not carry over to the llama.cpp profile");
     Console.WriteLine("PASS: independent root resolution and legacy settings migration");
     var serverLauncher = Path.Combine(root, "Start-LlamaServer.ps1");
     File.Copy(Path.Combine(repository!.FullName, "Start-LlamaServer.ps1"), serverLauncher, true);
@@ -122,15 +134,22 @@ try
     runner.Start("launcher", ProcessRunner.PowerShell, root, ProcessRunner.ScriptArguments(harness, new Dictionary<string, string?>()));
     await Wait(() => logs.Any(s => s.Contains("[launcher] 終了コード")));
     Assert(logs.Any(s => s.Contains("ROCm llama-server を起動します")), "Windows PowerShell must decode the real launcher as UTF-8");
-    Assert(logs.Any(s => s.Contains("MOCK-SERVER-OK") && s.Contains("--host 127.0.0.1") && s.Contains("--alias model") && s.Contains("-c 131072")), "Default executable resolution and model-relative arguments must reach the mock server");
+    Assert(logs.Any(s => s.Contains("MOCK-SERVER-OK") && s.Contains("--host 127.0.0.1") && s.Contains("--alias model")
+        && s.Contains("-c 65536 -np 1 -b 2048 -ub 2048 -fa on -ctk f16 -ctv f16 --cache-prompt --jinja")
+        && s.Contains("--reasoning-effort high --reasoning-format deepseek") && s.Contains("--spec-type draft-mtp --spec-draft-n-max 2")),
+        "Default executable resolution and the benchmark parameters must reach the mock server");
     Assert(logs.Any(s => s.Contains("[launcher] 終了コード 0")), "Real launcher must succeed with a mock executable");
     Console.WriteLine("PASS: real server launcher in Windows PowerShell with mocked executable; no model loaded");
     logs.Clear();
     var textHarness = Path.Combine(root, "text-harness.ps1");
-    File.WriteAllText(textHarness, File.ReadAllText(harness).Replace("-MmprojPath mmproj.gguf", "-MmprojPath ''"), new System.Text.UTF8Encoding(true));
+    File.WriteAllText(textHarness, File.ReadAllText(harness).Replace("-MmprojPath mmproj.gguf", "-MmprojPath ''")
+        + " -ContextSize 98304 -MicroBatchSize 1024 -KeyCacheType q8_0 -ValueCacheType q8_0 -CachePrompt off -UseJinja off -MtpDraftTokens 0 -ReasoningEffort low", new System.Text.UTF8Encoding(true));
     runner.Start("text-launcher", ProcessRunner.PowerShell, root, ProcessRunner.ScriptArguments(textHarness, new Dictionary<string, string?>()));
     await Wait(() => logs.Any(s => s.Contains("[text-launcher] 終了コード")));
-    Assert(logs.Any(s => s.Contains("MOCK-SERVER-OK") && !s.Contains("--mmproj")) && logs.Any(s => s.Contains("[text-launcher] 終了コード 0")), "Empty mmproj must start a text-only server");
+    Assert(logs.Any(s => s.Contains("MOCK-SERVER-OK") && !s.Contains("--mmproj") && !s.Contains("--spec-type")
+        && s.Contains("-c 98304 -np 1 -b 2048 -ub 1024 -fa on -ctk q8_0 -ctv q8_0 --no-cache-prompt --no-jinja")
+        && s.Contains("--reasoning-effort low")) && logs.Any(s => s.Contains("[text-launcher] 終了コード 0")),
+        "Custom values must reach the text-only server and disable MTP");
     logs.Clear();
     var lanHarness = Path.Combine(root, "lan-harness.ps1");
     File.WriteAllText(lanHarness, File.ReadAllText(harness) + " -LanAccess:$LanAccess", new System.Text.UTF8Encoding(true));

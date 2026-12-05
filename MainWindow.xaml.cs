@@ -250,8 +250,8 @@ public sealed partial class MainWindow : Window
             toggle.OnContent = null;
             toggle.OffContent = null;
             toggle.Width = 40;
-            var state = new TextBlock { Text = toggle.IsOn ? "オン" : "オフ", VerticalAlignment = VerticalAlignment.Center };
-            toggle.Toggled += (_, _) => state.Text = toggle.IsOn ? "オン" : "オフ";
+            var state = new TextBlock { Text = toggle.IsOn ? "有効" : "無効", VerticalAlignment = VerticalAlignment.Center };
+            toggle.Toggled += (_, _) => state.Text = toggle.IsOn ? "有効" : "無効";
             var togglePanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
             togglePanel.Children.Add(state);
             togglePanel.Children.Add(toggle);
@@ -355,7 +355,7 @@ public sealed partial class MainWindow : Window
                     ApplyAppScale();
                     settings.Save();
                 });
-                var dismissErrors = SettingCard("エラー通知を自動で閉じる", "オンの場合、エラー通知を3秒後に閉じます。通知にポインターを置いている間は閉じません。", new ToggleSwitch { IsOn = settings.DismissErrorsAutomatically, OnContent = "オン", OffContent = "オフ" });
+                var dismissErrors = SettingCard("エラー通知を自動で閉じる", "有効の場合、エラー通知を3秒後に閉じます。通知にポインターを置いている間は閉じません。", new ToggleSwitch { IsOn = settings.DismissErrorsAutomatically });
                 dismissErrors.Toggled += (_, _) => Execute(() => {
                     settings.DismissErrorsAutomatically = dismissErrors.IsOn;
                     settings.Save();
@@ -363,16 +363,12 @@ public sealed partial class MainWindow : Window
                 });
                 BeginSettingGroup();
                 var lanAccess = SettingCard("LAN に公開", "LAN 内で llama-server と Codex を利用できます。変更は自動保存され、次回起動時に反映されます。",
-                    new ToggleSwitch { OnContent = "オン", OffContent = "オフ", IsOn = settings.ServerLanAccess });
+                    new ToggleSwitch { IsOn = settings.ServerLanAccess });
                 lanAccess.Toggled += (_, _) => Execute(() => {
                     settings.ServerLanAccess = lanAccess.IsOn;
                     settings.Save();
                     UpdateCodexLanControls();
                 });
-                BeginSettingGroup();
-                var context = SettingCard("コンテキスト長", "65,536 ～ 1,000,000。Claude で使用する場合は 100,000 以上。", Number("コンテキスト長", settings.ContextSize, 65536, 1000000));
-                var threads = SettingCard("CPU スレッド", "処理に使用する CPU スレッド数。", Number("CPU スレッド", settings.Threads, 1, 512));
-                var mtp = SettingCard("MTP draft tokens", "標準の Rust 基盤では無効です。llama.cpp 使用時は 0 で無効になります。", Number("MTP draft tokens", settings.MtpDraftTokens, 0, 16));
                 BeginSettingGroup();
                 var model = Input("モデルの絶対パス", AssetPath(settings.ModelPath, Settings.DefaultModelPath));
                 SettingCard("モデル", "GGUF モデルを選択してください。", FilePathEditor(model, "モデルを選択"));
@@ -380,22 +376,23 @@ public sealed partial class MainWindow : Window
                 SettingCard("画像入力用 mmproj", "省略すると画像入力は無効です。標準の Rust 基盤はテキスト専用です。", FilePathEditor(mmproj, "mmproj を選択"));
                 var exe = Input("推論サーバーの絶対パス", AssetPath(settings.ServerExe, Settings.DefaultServerExe));
                 SettingCard("推論サーバー", "標準は同梱の Rust / ROCm 基盤です。互換サーバーの実行ファイルも指定できます。", FilePathEditor(exe, "推論サーバーを選択", ".exe"));
+                Action saveRuntimeOptions = BuildServerRuntimeSettings(exe);
                 serverLaunchInputs = new[] { model, mmproj, exe };
                 saveServerSettings = () => {
-                    var contextValue = Read(context); var threadsValue = Read(threads); var mtpValue = Read(mtp);
                     var modelPath = AssetPath(model.Text, Settings.DefaultModelPath);
                     var mmprojPath = AssetPath(mmproj.Text, Settings.DefaultMmprojPath);
                     var serverExe = AssetPath(exe.Text, Settings.DefaultServerExe);
-                    settings.ContextSize = contextValue; settings.Threads = threadsValue; settings.MtpDraftTokens = mtpValue;
+                    saveRuntimeOptions();
                     settings.ModelPath = modelPath; settings.MmprojPath = mmprojPath; settings.ServerExe = serverExe;
                     settings.Save();
                     model.Text = modelPath; mmproj.Text = mmprojPath; exe.Text = serverExe;
+                    UpdateChatStatus();
                 };
                 UpdateServerControls();
                 BeginSettingGroup();
-                var autoSave = SettingCard("エディタの自動保存", "ファイル編集から約1秒後に保存します。オフの場合は Ctrl+S で保存します。", new ToggleSwitch { IsOn = settings.EditorAutoSave, OnContent = "オン", OffContent = "オフ" });
+                var autoSave = SettingCard("エディタの自動保存", "ファイル編集から約1秒後に保存します。無効の場合は Ctrl+S で保存します。", new ToggleSwitch { IsOn = settings.EditorAutoSave });
                 autoSave.Toggled += (_, _) => Execute(() => { settings.EditorAutoSave = autoSave.IsOn; settings.Save(); FileEditor.AutoSaveEnabled = autoSave.IsOn; });
-                var wordWrap = SettingCard("エディタの折り返し", "長い行をエディタの幅に合わせて表示します。ファイルの改行は変更しません。", new ToggleSwitch { IsOn = settings.EditorWordWrap, OnContent = "オン", OffContent = "オフ" });
+                var wordWrap = SettingCard("エディタの折り返し", "長い行をエディタの幅に合わせて表示します。ファイルの改行は変更しません。", new ToggleSwitch { IsOn = settings.EditorWordWrap });
                 wordWrap.Toggled += (_, _) => Execute(() => { settings.EditorWordWrap = wordWrap.IsOn; settings.Save(); FileEditor.WordWrapEnabled = wordWrap.IsOn; });
                 BeginSettingGroup();
                 SettingCard("Playwright MCP", "ウェブ検索に必要なセットアップ手順を表示します。", Button("設定手順を開く", () => _ = ShowPlaywrightSetupAsync()));
@@ -433,7 +430,7 @@ public sealed partial class MainWindow : Window
                 Form.Children.Remove(retryCodexLanProxy);
                 Grid.SetColumn(retryCodexLanProxy, 1);
                 lanState.Children.Add(codexLanStatus); lanState.Children.Add(retryCodexLanProxy);
-                SettingCard("Codex の LAN 接続", "llama-server 設定の「LAN に公開」をオンにして起動してください。", lanState);
+                SettingCard("Codex の LAN 接続", "llama-server 設定の「LAN に公開」を有効にして起動してください。", lanState);
                 var lanUrls = CodexLanConnection.BaseUrls();
                 codexLanAddress = new ComboBox { ItemsSource = lanUrls, HorizontalAlignment = HorizontalAlignment.Stretch };
                 codexLanAddress.SelectedIndex = lanUrls.Length > 0 ? 0 : -1;
@@ -501,13 +498,12 @@ public sealed partial class MainWindow : Window
         var exePath = AssetPath(args.GetValueOrDefault("ServerExe"), Settings.DefaultServerExe);
         if (modelPath.Length == 0) { ShowServerValidationError("モデルが選択されていません。サーバー設定で GGUF モデルを選択してください。"); return; }
         if (!File.Exists(modelPath)) { ShowServerValidationError("モデルが見つかりません: " + modelPath); return; }
-        if (mmprojPath.Length > 0 && !Path.GetFileName(exePath).Equals("local-rocm.exe", StringComparison.OrdinalIgnoreCase) && !File.Exists(mmprojPath))
+        bool useLlamaCpp = !Settings.IsNativeServer(exePath);
+        if (mmprojPath.Length > 0 && useLlamaCpp && !File.Exists(mmprojPath))
         { ShowServerValidationError("画像入力用 mmproj が見つかりません: " + mmprojPath); return; }
         args["ModelPath"] = modelPath; args["MmprojPath"] = mmprojPath; args["ServerExe"] = exePath;
-        localVisionEnabled = mmprojPath.Length > 0 && !Path.GetFileName(exePath).Equals("local-rocm.exe", StringComparison.OrdinalIgnoreCase);
-        args["ContextSize"] = settings.ContextSize.ToString(CultureInfo.InvariantCulture);
-        args["Threads"] = settings.Threads.ToString(CultureInfo.InvariantCulture);
-        args["MtpDraftTokens"] = settings.MtpDraftTokens.ToString(CultureInfo.InvariantCulture);
+        localVisionEnabled = mmprojPath.Length > 0 && useLlamaCpp;
+        AddServerRuntimeArguments(args, useLlamaCpp);
         if (settings.ServerLanAccess) args["LanAccess"] = null;
         else args.Remove("LanAccess");
         StopCodexLanProxy();
@@ -576,7 +572,7 @@ public sealed partial class MainWindow : Window
         if (codexLanStatus != null)
         {
             codexLanStatus.Text = !serverStatus.IsConnected ? "サーバーの起動待ち"
-                : !activeServerLanAccess ? (settings.ServerLanAccess ? "サーバーを再起動すると LAN 接続が有効になります。" : "LAN に公開はオフです。")
+                : !activeServerLanAccess ? (settings.ServerLanAccess ? "サーバーを再起動すると LAN 接続が有効になります。" : "LAN への公開は無効です。")
                 : codexLanError.Length > 0 ? codexLanError
                 : codexLanReady ? "接続可能" : "LAN 接続を準備しています…";
             var available = codexLanStatus.Text == "接続可能";
