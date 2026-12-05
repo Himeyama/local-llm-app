@@ -25,10 +25,15 @@ Assert(ChatToolDisplay.Arguments(displayCalls, "edit")?["path"]?.GetValue<string
 var editSections = ChatToolDisplay.Sections("edit_file", "saved\n変更開始行: 12", displayArgs);
 Assert(editSections[0].Content == "a.txt" && editSections[1].Heading == "差分" && editSections[1].Language == "diff" && editSections[1].StartLine == 12 && editSections[1].Content == "- old\n- line\n+ new\n+ line", "File edits must display their path, starting line and diff");
 Assert(!ChatToolDisplay.Sections("edit_file", "ツール失敗: missing", displayArgs).Any(s => s.Language == "diff"), "Failed edits must not display a successful diff");
-var commandSections = ChatToolDisplay.Sections("execute_command", "{\"stdout\":\"a\\nb\",\"stderr\":\"error\",\"exit_code\":7,\"timed_out\":false}", null);
-Assert(commandSections.Count == 3 && commandSections[0].Content == "a\nb" && commandSections[1].Content == "error" && commandSections[2].Content == "7", "Command output streams and exit code must be separate");
+var commandArgs = new JsonObject { ["command"] = "Write-Output 'a'\n  Write-Output 'b'" };
+var commandSections = ChatToolDisplay.Sections("execute_command", "{\"stdout\":\"a\\nb\",\"stderr\":\"error\",\"exit_code\":7,\"timed_out\":false}", commandArgs);
+Assert(commandSections.Count == 4 && commandSections[0].Heading == "実行コマンド" && commandSections[0].Content == "Write-Output 'a'\n  Write-Output 'b'" && commandSections[1].Content == "a\nb" && commandSections[2].Content == "error" && commandSections[3].Content == "7", "Command details must preserve the multiline script and show output streams and exit code separately");
+var failedCommand = ChatToolDisplay.Sections("execute_command", "ツール失敗: invalid directory", commandArgs);
+Assert(failedCommand.Count == 2 && failedCommand[0] == commandSections[0] && failedCommand[1].Content == "ツール失敗: invalid directory", "Command failures must retain the script and error text");
 var emptyStreams = ChatToolDisplay.Sections("execute_command", "{\"stdout\":\"\",\"stderr\":\"\",\"exit_code\":0}", null);
 Assert(emptyStreams.Count == 1 && emptyStreams[0].Heading == "終了コード", "Empty output streams must be omitted while retaining the exit code");
+var savedCommand = ChatToolDisplay.Sections("execute_command", "{\"command\":\"echo hi\",\"stdout\":\"hi\\n\",\"stderr\":\"\",\"exit_code\":0}", null);
+Assert(savedCommand[0].Heading == "実行コマンド" && savedCommand[0].Content == "echo hi", "A saved command must be displayed when the original tool call is unavailable");
 var stderrOnly = ChatToolDisplay.Sections("execute_command", "{\"stdout\":\"\",\"stderr\":\"error\",\"exit_code\":1}", null);
 Assert(stderrOnly.Count == 2 && stderrOnly[0].Heading == "標準エラー出力", "A nonempty stream must remain visible when the other is empty");
 var webSections = ChatToolDisplay.Sections("web_read", "Source: https://example.com/final\n<html>page</html>", Args("{\"url\":\"https://example.com\"}"));

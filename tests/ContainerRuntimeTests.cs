@@ -113,6 +113,11 @@ if (args.Contains("--integration")) {
         await runtime.CreateAsync(integrationId, CancellationToken.None);
         created = true;
         await runtime.StartAsync(integrationId, CancellationToken.None);
+        string echo = await ChatCommandExecution.RunContainerAsync(runtime, integrationId, "echo hi", workspace, workspace, 30, CancellationToken.None);
+        using JsonDocument echoResult = JsonDocument.Parse(echo);
+        if (echoResult.RootElement.GetProperty("stdout").GetString() != "hi\n" ||
+            echoResult.RootElement.GetProperty("stderr").GetString() != "" ||
+            echoResult.RootElement.GetProperty("exit_code").GetInt32() != 0) throw new Exception("Simple command failed: " + echo);
         File.WriteAllText(Path.Combine(workspace, "host.txt"), "shared");
         string result = await ChatCommandExecution.RunContainerAsync(runtime, integrationId, "cat host.txt; echo container > result.txt", workspace, workspace, 30, CancellationToken.None);
         if (!result.Contains("shared") || File.ReadAllText(Path.Combine(workspace, "result.txt")).Trim() != "container") throw new Exception("Shared workspace failed: " + result);

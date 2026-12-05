@@ -84,6 +84,11 @@ public sealed partial class FileEditorView
             core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.SourceChanged += (_, _) => { if (address != null) address.Text = core.Source; };
+            core.DocumentTitleChanged += (_, _) => {
+                if (view != webView || webTab == null) return;
+                string title = core.DocumentTitle;
+                webTab.Header = string.IsNullOrWhiteSpace(title) ? "ブラウザ" : title;
+            };
             core.HistoryChanged += (_, _) => { back!.IsEnabled = core.CanGoBack; forward!.IsEnabled = core.CanGoForward; };
             core.NavigationCompleted += (_, e) => { if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) Report(new IOException("ページを読み込めません: " + e.WebErrorStatus)); };
             back!.IsEnabled = forward!.IsEnabled = false;

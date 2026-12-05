@@ -26,12 +26,14 @@ public static class ChatToolDisplay
         bool failed = result.StartsWith("ツール失敗:", StringComparison.Ordinal) || result.StartsWith("ツールは中断", StringComparison.Ordinal);
         if (name == "execute_command")
         {
+            List<Section> sections = [];
+            if (Arg("command") is { Length: > 0 } script) sections.Add(new("実行コマンド", script));
             try
             {
                 if (JsonNode.Parse(result) is JsonObject command && command.ContainsKey("stdout") && command.ContainsKey("stderr") && command.ContainsKey("exit_code"))
                 {
                     string Field(string key) => command[key]?.ToString() ?? "";
-                    var sections = new List<Section>();
+                    if (sections.Count == 0 && Field("command") is { Length: > 0 } savedScript) sections.Add(new("実行コマンド", savedScript));
                     var stdout = Field("stdout"); var stderr = Field("stderr");
                     if (stdout.Length > 0) sections.Add(new("標準出力", stdout));
                     if (stderr.Length > 0) sections.Add(new("標準エラー出力", stderr));
@@ -42,6 +44,8 @@ public static class ChatToolDisplay
                 }
             }
             catch (System.Text.Json.JsonException) { }
+            sections.Add(new("内容", result));
+            return sections;
         }
         if (name is "read_file" or "write_file" or "edit_file")
         {

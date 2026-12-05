@@ -98,8 +98,9 @@ exit 0
         ProcessStartInfo info = new(runtime.Executable) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        // Raw strings retain the checkout's line endings, but Bash requires LF.
         foreach (string arg in new[] { "exec", "-i", "--workdir", directory, ContainerRuntime.ContainerName(containerId),
-            "/bin/bash", "-c", supervisor, "supervisor", command, timeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture), marker }) info.ArgumentList.Add(arg);
+            "/bin/bash", "-c", supervisor.ReplaceLineEndings("\n"), "supervisor", command, timeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture), marker }) info.ArgumentList.Add(arg);
         using Process process = new() { StartInfo = info };
         process.Start();
         using CancellationTokenSource readers = new();

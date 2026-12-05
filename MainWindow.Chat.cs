@@ -534,6 +534,7 @@ public sealed partial class MainWindow
                     "execute_command" => ("コマンド実行", "\uE756"),
                     "web_search" => ("検索", "\uE721"),
                     "web_read" => ("ウェブ参照", "\uE774"),
+                    "browser" => ("ブラウザ", "\uE774"),
                     _ => ("ツール: " + toolName, "\uE756")
                 };
                 var toolPanel = new StackPanel { Spacing = 4 };
