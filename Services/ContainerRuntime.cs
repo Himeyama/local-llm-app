@@ -31,7 +31,7 @@ internal sealed class ContainerRuntime(string executable, Func<IReadOnlyList<str
                 if (machine.TryGetProperty("Default", out JsonElement isDefault) && isDefault.ValueKind == JsonValueKind.True) { defaultMachine = machine; break; }
             }
             if (defaultMachine is not JsonElement selected || !selected.TryGetProperty("Name", out JsonElement machineName) || string.IsNullOrWhiteSpace(machineName.GetString()))
-                throw new IOException("Podman の既定の仮想マシンがありません。Podman の設定を確認してください。");
+                throw new IOException("Podman の既定の仮想マシンがありません。Podman Desktop で仮想マシンの設定を確認してください。");
             bool starting = selected.TryGetProperty("Starting", out JsonElement startingState) && startingState.ValueKind == JsonValueKind.True;
             if (!selected.TryGetProperty("Running", out JsonElement running) || running.ValueKind != JsonValueKind.True) {
                 if (!starting) await RunCheckedAsync(["machine", "start", machineName.GetString()!], ct, TimeSpan.FromMinutes(3)).ConfigureAwait(false);
@@ -116,6 +116,7 @@ internal sealed class ContainerRuntime(string executable, Func<IReadOnlyList<str
     public async Task RemoveAsync(string id, CancellationToken ct)
     {
         string name = ContainerName(id);
+        await EnsureAvailableAsync(ct);
         string output = await RunCheckedAsync(["ps", "--all", "--filter", "label=" + Label + "=" + id, "--format", "{{.Names}}"], ct, TimeSpan.FromSeconds(30));
         if (output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(name, StringComparer.Ordinal))
             await RunCheckedAsync(["rm", "--force", name], ct, TimeSpan.FromSeconds(30));
@@ -154,7 +155,15 @@ internal sealed class ContainerRuntime(string executable, Func<IReadOnlyList<str
         }
         string output = await stdout;
         string error = await stderr;
-        if (process.ExitCode != 0) throw new IOException($"{Engine}: {(string.IsNullOrWhiteSpace(error) ? output : error).Trim()}");
+        if (process.ExitCode != 0) throw new IOException(FormatError(Engine, string.IsNullOrWhiteSpace(error) ? output : error));
         return output;
+    }
+
+    internal static string FormatError(string engine, string error)
+    {
+        if (engine == "podman" && (error.Contains("Cannot connect to Podman", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("unable to connect to Podman socket", StringComparison.OrdinalIgnoreCase)))
+            return "Podman に接続できません。Podman Desktop で仮想マシンを起動し、もう一度お試しください。解決しない場合は、ターミナルで podman machine list と podman system connection list を実行して状態を確認してください。";
+        return $"{engine}: {error.Trim()}";
     }
 }

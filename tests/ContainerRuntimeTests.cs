@@ -77,6 +77,14 @@ await docker.EnsureAvailableAsync(CancellationToken.None);
 if (calls.Count != 0) throw new Exception("Docker must not invoke Podman machine commands");
 Console.WriteLine("PASS: Podman machine auto-start, existing connection, missing machine and Docker handling");
 
+string translated = ContainerRuntime.FormatError("podman", "Cannot connect to Podman. Error: unable to connect to Podman socket");
+if (!translated.Contains("Podman に接続できません") || !translated.Contains("podman machine list") || translated.Contains("Cannot connect")) throw new Exception("Podman connection error was not translated");
+if (!ContainerRuntime.FormatError("podman", "permission denied").Contains("permission denied")) throw new Exception("Unrelated errors must be preserved");
+calls.Clear();
+infoCalls = 0;
+await stoppedPodman.RemoveAsync(id, CancellationToken.None);
+if (!calls.Contains("machine start default-vm") || !calls.Any(call => call.StartsWith("ps "))) throw new Exception("Removing a workspace must reconnect before listing containers");
+
 if (args.Contains("--forward-integration")) {
     ContainerRuntime runtime = ContainerRuntime.Detect() ?? throw new Exception("No container engine");
     string testId = Guid.NewGuid().ToString("N");
