@@ -4,7 +4,7 @@ WinUI 3 / C# / .NET 8 のローカル LLM を扱う Windows アプリです。�
 
 推論サーバーとモデルは同梱していません。別途用意し、サーバー設定で実行ファイルとモデルを指定してください。
 
-<img width="600" src="https://github.com/user-attachments/assets/9bccc573-a60b-4146-b462-f18ffe5993a2" />
+<img width="600" src="https://github.com/user-attachments/assets/1f52e1f8-f202-4c91-8854-1f6d0415ba40" />
 
 ## 起動
 
