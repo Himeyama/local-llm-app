@@ -86,6 +86,33 @@ internal sealed class ContainerRuntime(string executable, Func<IReadOnlyList<str
         return Path.Combine(Settings.DataDirectory, "container-workspaces", id);
     }
 
+    public static void DeleteWorkspaceDirectory(string id)
+    {
+        string directory = WorkspaceDirectory(id);
+        if (!Directory.Exists(directory)) return;
+        try {
+            ClearReadOnlyFiles(directory);
+            Directory.Delete(directory, recursive: true);
+        }
+        catch (UnauthorizedAccessException ex) {
+            throw new IOException("作業フォルダーへのアクセスが拒否されました。フォルダーを使用しているエディターや端末を閉じ、フォルダーのアクセス権を確認してから、もう一度お試しください。", ex);
+        }
+        catch (IOException ex) {
+            throw new IOException("作業フォルダーを削除できません。フォルダーを使用しているエディターや端末を閉じ、もう一度お試しください。詳細: " + ex.Message, ex);
+        }
+    }
+
+    private static void ClearReadOnlyFiles(string directory)
+    {
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return;
+        foreach (string entry in Directory.EnumerateFileSystemEntries(directory)) {
+            FileAttributes attributes = File.GetAttributes(entry);
+            if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+            if ((attributes & FileAttributes.Directory) != 0) ClearReadOnlyFiles(entry);
+            else if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(entry, attributes & ~FileAttributes.ReadOnly);
+        }
+    }
+
     public async Task CreateAsync(string id, CancellationToken ct)
     {
         string name = ContainerName(id);

@@ -21,10 +21,17 @@ public sealed partial class WorkspaceExplorerView : Grid
     private string workspace = "";
     private string workspaceDisplayName = "";
     private int version;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer refreshTimer;
+    private bool refreshChecking;
 
     public WorkspaceExplorerView()
     {
         InitializeComponent();
+        refreshTimer = DispatcherQueue.CreateTimer();
+        refreshTimer.Interval = TimeSpan.FromSeconds(3);
+        refreshTimer.Tick += async (_, _) => await CheckForChangesAsync();
+        Loaded += (_, _) => refreshTimer.Start();
+        Unloaded += (_, _) => refreshTimer.Stop();
         RefreshButton.Click += async (_, _) => await RunCommandAsync(() => ReloadAsync());
         NewFileButton.Click += async (_, _) => await RunCommandAsync(() => CreateItemAsync(false, CreationDirectory()));
         NewFolderButton.Click += async (_, _) => await RunCommandAsync(() => CreateItemAsync(true, CreationDirectory()));
@@ -133,6 +140,30 @@ public sealed partial class WorkspaceExplorerView : Grid
                 tree.SelectedNode = WalkNodes().FirstOrDefault(node => ((WorkspaceEntry)node.Content).Path.Equals(selectedPath, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception ex) { if (revision == version) ShowStatus(ex.Message); }
+    }
+
+    // Only inspect directories already shown in the tree; collapsed folders are
+    // read when expanded. Avoid rebuilding the tree when nothing has changed.
+    private async Task CheckForChangesAsync()
+    {
+        if (refreshChecking || operationRunning || loading.Count != 0 || !IsExpanded || workspace.Length == 0 || tree.RootNodes.Count == 0) return;
+        refreshChecking = true;
+        int revision = version;
+        try {
+            var nodes = WalkNodes().Where(node => node.IsExpanded && !node.HasUnrealizedChildren && node.Content is WorkspaceEntry { CanExpand: true })
+                .Select(node => (Node: node, Path: ((WorkspaceEntry)node.Content).Path)).ToArray();
+            bool changed = false;
+            foreach (var item in nodes) {
+                IReadOnlyList<WorkspaceEntry> entries;
+                try { entries = await Task.Run(() => WorkspaceFiles.ReadDirectory(item.Path)); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { changed = true; break; }
+                if (revision != version || operationRunning || !refreshTimer.IsRunning) return;
+                if (!item.Node.IsExpanded || item.Node.HasUnrealizedChildren || loading.Contains(item.Node)) continue;
+                if (!item.Node.Children.Select(child => (WorkspaceEntry)child.Content).SequenceEqual(entries)) { changed = true; break; }
+            }
+            if (changed && revision == version && !operationRunning && loading.Count == 0 && IsExpanded && refreshTimer.IsRunning) await ReloadAsync();
+        }
+        finally { refreshChecking = false; }
     }
 
     private IEnumerable<TreeViewNode> WalkNodes()

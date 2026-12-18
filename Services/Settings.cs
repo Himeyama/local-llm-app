@@ -8,7 +8,7 @@ public sealed class Settings
     [JsonIgnore]
     public string RepositoryRoot => ResolveRoot(AppContext.BaseDirectory);
     [JsonIgnore]
-    public string DefaultWorkspaceDirectory => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    public string DocumentsDirectory => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
     public const string DefaultModelPath = "";
     public const string DefaultMmprojPath = "";
     public const string DefaultServerExe = @"runtime\native\local-rocm.exe";
@@ -50,7 +50,7 @@ public sealed class Settings
     public bool ExplorerSectionExpanded { get; set; } = true;
     public bool ChatSectionExpanded { get; set; } = true;
     public bool GitSectionExpanded { get; set; } = true;
-    public bool DefaultWorkspaceInitialized { get; set; }
+    public bool FolderlessChatsExpanded { get; set; } = true;
     public List<ChatWorkspace> ChatWorkspaces { get; set; } = new();
     public string LastChatId { get; set; } = "";
     public static string DataDirectory
@@ -76,13 +76,6 @@ public sealed class Settings
             return File.Exists(bundled) ? bundled : "node";
         }
     }
-    public void EnsureDefaultWorkspace()
-    {
-        if (DefaultWorkspaceInitialized) return;
-        ChatWorkspace.EnsureDefault(ChatWorkspaces, DefaultWorkspaceDirectory);
-        DefaultWorkspaceInitialized = true;
-    }
-
     public static Settings Load()
     {
         var path = Path.Combine(DataDirectory, "settings.json");

@@ -12,6 +12,8 @@ public sealed partial class MainWindow
     private readonly HashSet<string> selectedContainers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> containerStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ContainerPortForwarding> containerForwards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<int, ContainerPortForwarding>> automaticForwards = new(StringComparer.Ordinal);
+    private readonly HashSet<string> automaticMonitors = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> pendingContainerCleanup = new();
     private IReadOnlyDictionary<string, string[]> startupContainerIds = new Dictionary<string, string[]>();
     private ContainerRuntime? preferredContainerRuntime;
@@ -23,6 +25,7 @@ public sealed partial class MainWindow
 
     private ChatWorkspace WorkspaceFor(ChatSession session)
     {
+        if (string.IsNullOrEmpty(session.WorkspaceId)) return folderlessChats;
         ChatWorkspace workspace = settings.ChatWorkspaces.FirstOrDefault(w => w.Id == session.WorkspaceId)
             ?? throw new InvalidDataException("ワークスペースが見つかりません。");
         string containerRoot = Path.TrimEndingDirectorySeparator(Path.Combine(Settings.DataDirectory, "container-workspaces")) + Path.DirectorySeparatorChar;
@@ -46,12 +49,12 @@ public sealed partial class MainWindow
         await containerStartup.ConfigureAwait(false);
         await containerGate.WaitAsync().ConfigureAwait(false);
         try {
+            ClearAutomaticForwards(workspace.Id);
             if (containerForwards.Remove(workspace.Id, out var forwarding)) forwarding.Dispose();
             await RuntimeFor(workspace).RemoveAsync(workspace.ContainerId, CancellationToken.None).ConfigureAwait(false);
             activeContainers.Remove(workspace.Id);
             attemptedContainers.Remove(workspace.Id);
-            string directory = ContainerRuntime.WorkspaceDirectory(workspace.ContainerId);
-            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+            ContainerRuntime.DeleteWorkspaceDirectory(workspace.ContainerId);
         }
         finally { containerGate.Release(); }
     }
@@ -115,6 +118,7 @@ public sealed partial class MainWindow
         await containerStartup.WaitAsync(ct).ConfigureAwait(false);
         await containerGate.WaitAsync(ct).ConfigureAwait(false);
         try {
+            foreach (string id in automaticForwards.Keys.ToArray()) ClearAutomaticForwards(id);
             foreach (var forwarding in containerForwards.Values) forwarding.Dispose();
             containerForwards.Clear();
             foreach (ChatWorkspace workspace in settings.ChatWorkspaces.Where(w => attemptedContainers.Contains(w.Id)).ToList()) {
@@ -150,6 +154,7 @@ public sealed partial class MainWindow
                 ReportContainerState(workspace.Id, "実行中");
             }
             else await runtime.StartAsync(workspace.ContainerId, ct).ConfigureAwait(false);
+            if (automaticMonitors.Add(workspace.Id)) _ = MonitorContainerPortsAsync(workspace, runtime);
             if (!containerForwards.ContainsKey(workspace.Id) && workspace.PortMappings is { Count: > 0 }) {
                 var forwarding = new ContainerPortForwarding();
                 try { forwarding.Apply(runtime, workspace.ContainerId, workspace.PortMappings); containerForwards.Add(workspace.Id, forwarding); }
@@ -161,6 +166,42 @@ public sealed partial class MainWindow
         }
         catch { ReportContainerState(workspace.Id, "エラー"); throw; }
         finally { containerGate.Release(); }
+    }
+
+    private void ClearAutomaticForwards(string id)
+    {
+        if (!automaticForwards.Remove(id, out var forwards)) return;
+        foreach (var forward in forwards.Values) forward.Dispose();
+    }
+
+    private async Task MonitorContainerPortsAsync(ChatWorkspace workspace, ContainerRuntime runtime)
+    {
+        try {
+            while (!closing) {
+                await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                await containerGate.WaitAsync().ConfigureAwait(false);
+                try {
+                    if (closing || !activeContainers.Contains(workspace.Id)) break;
+                    if (!workspace.AutoPortForwarding) { ClearAutomaticForwards(workspace.Id); continue; }
+                    string output;
+                    try {
+                        output = await runtime.RunCheckedAsync(["exec", ContainerRuntime.ContainerName(workspace.ContainerId), "cat", "/proc/net/tcp", "/proc/net/tcp6"], CancellationToken.None, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or TimeoutException) { continue; }
+                    var ports = ContainerPortForwarding.ParseListeningPorts(output);
+                    var manual = (workspace.PortMappings ?? []).Select(m => m.WindowsPort).ToHashSet();
+                    if (!automaticForwards.TryGetValue(workspace.Id, out var forwards)) automaticForwards.Add(workspace.Id, forwards = new());
+                    foreach (int port in forwards.Keys.Where(p => !ports.Contains(p) || manual.Contains(p)).ToArray()) { forwards[port].Dispose(); forwards.Remove(port); }
+                    foreach (int port in ports.Where(p => !manual.Contains(p) && !forwards.ContainsKey(p))) {
+                        var forward = new ContainerPortForwarding();
+                        try { forward.Apply(runtime, workspace.ContainerId, [new() { WindowsPort = port, ContainerPort = port }]); forwards.Add(port, forward); }
+                        catch (System.Net.Sockets.SocketException) { forward.Dispose(); }
+                    }
+                }
+                finally { containerGate.Release(); }
+            }
+        }
+        finally { await containerGate.WaitAsync().ConfigureAwait(false); try { ClearAutomaticForwards(workspace.Id); automaticMonitors.Remove(workspace.Id); } finally { containerGate.Release(); } }
     }
 
     private void ReportContainerState(string id, string state) => DispatcherQueue.TryEnqueue(() => {
@@ -216,6 +257,7 @@ public sealed partial class MainWindow
         ChatWorkspace workspace = WorkspaceFor(currentChat);
         if (!workspace.IsContainer) return;
         var mappings = (workspace.PortMappings ?? []).ToList();
+        CheckBox automatic = new() { Content = "待ち受けポートを自動転送する", IsChecked = workspace.AutoPortForwarding };
         ListView list = new() { MaxHeight = 160, SelectionMode = ListViewSelectionMode.Single };
         TextBox hostPort = new() { Header = "ホストのポート", PlaceholderText = "例: 8080" };
         TextBox containerPort = new() { Header = "コンテナのポート", PlaceholderText = "例: 8080" };
@@ -247,7 +289,7 @@ public sealed partial class MainWindow
         };
         RefreshMappings();
         StackPanel content = new() { Spacing = 8 };
-        content.Children.Add(list); content.Children.Add(hostPort); content.Children.Add(containerPort); content.Children.Add(add); content.Children.Add(error);
+        content.Children.Add(automatic); content.Children.Add(list); content.Children.Add(hostPort); content.Children.Add(containerPort); content.Children.Add(add); content.Children.Add(error);
         ContentDialog dialog = new() { XamlRoot = RootLayout.XamlRoot, Title = "ポート転送", Content = content,
             PrimaryButtonText = "適用", CloseButtonText = "キャンセル", DefaultButton = ContentDialogButton.Primary };
         while (!closing && await dialog.ShowAsync() == ContentDialogResult.Primary) {
@@ -261,11 +303,14 @@ public sealed partial class MainWindow
                 try {
                     if (closing || !settings.ChatWorkspaces.Contains(workspace)) return;
                     if (!containerForwards.TryGetValue(workspace.Id, out var forwarding)) containerForwards.Add(workspace.Id, forwarding = new());
+                    ClearAutomaticForwards(workspace.Id);
+                    var previousAuto = workspace.AutoPortForwarding;
                     var previous = workspace.PortMappings ?? [];
                     forwarding.Apply(RuntimeFor(workspace), workspace.ContainerId, mappings);
                     workspace.PortMappings = mappings;
+                    workspace.AutoPortForwarding = automatic.IsChecked == true;
                     try { settings.Save(); }
-                    catch { workspace.PortMappings = previous; forwarding.Apply(RuntimeFor(workspace), workspace.ContainerId, previous); throw; }
+                    catch { workspace.AutoPortForwarding = previousAuto; workspace.PortMappings = previous; forwarding.Apply(RuntimeFor(workspace), workspace.ContainerId, previous); throw; }
                     UpdateChatStatus();
                 }
                 finally { containerGate.Release(); }

@@ -5,6 +5,9 @@ using System.Text.Json;
 if (args.Contains("--startup"))
     Environment.SetEnvironmentVariable("LOCAL_LLM_TEST_DATA_ROOT", Path.Combine(Path.GetTempPath(), "LocalLlmGui-startup-test," + Guid.NewGuid().ToString("N")));
 
+var listening = ContainerPortForwarding.ParseListeningPorts("  sl local_address rem_address st\n  0: 0100007F:1F90 00000000:0000 0A\n  1: 00000000:1234 00000000:0000 01\n  2: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A\n");
+if (!listening.SetEquals([8080])) throw new Exception("Listening ports were not parsed correctly");
+
 string id = Guid.NewGuid().ToString("N");
 using (var occupied = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)) {
     occupied.Start();
@@ -20,6 +23,13 @@ using (var occupied = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Lo
 }
 if (ContainerRuntime.ContainerName(id) != "local-llm-gui-" + id) throw new Exception("Incorrect container name");
 if (!ContainerRuntime.WorkspaceDirectory(id).EndsWith(Path.Combine("container-workspaces", id))) throw new Exception("Incorrect workspace path");
+string readonlyWorkspace = ContainerRuntime.WorkspaceDirectory(id);
+Directory.CreateDirectory(Path.Combine(readonlyWorkspace, "nested"));
+string readonlyFile = Path.Combine(readonlyWorkspace, "nested", "readonly.txt");
+File.WriteAllText(readonlyFile, "test");
+File.SetAttributes(readonlyFile, File.GetAttributes(readonlyFile) | FileAttributes.ReadOnly);
+ContainerRuntime.DeleteWorkspaceDirectory(id);
+if (Directory.Exists(readonlyWorkspace)) throw new Exception("Read-only workspace files must be removed");
 foreach (string invalid in new[] { "../other", "", "other", Guid.NewGuid().ToString() }) {
     try { ContainerRuntime.ContainerName(invalid); throw new Exception("Invalid ID accepted: " + invalid); }
     catch (InvalidDataException) { }
@@ -166,7 +176,6 @@ if (args.Contains("--integration")) {
         if (args.Contains("--startup")) {
             Directory.CreateDirectory(Settings.DataDirectory);
             File.WriteAllText(Path.Combine(Settings.DataDirectory, "settings.json"), JsonSerializer.Serialize(new {
-                DefaultWorkspaceInitialized = true,
                 ChatWorkspaces = new[] { new { Id = integrationId, Directory = workspace, DisplayName = "Test container", ContainerEngine = runtime.Engine, ContainerId = integrationId } }
             }));
             string app = Path.GetFullPath(Path.Combine("bin", "container-verify", "LocalLlm.Gui.exe"));

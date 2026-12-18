@@ -184,7 +184,7 @@
             <local:HorizontalResizeHandle x:Name="EditorResizeHandle" Grid.Column="1" Grid.RowSpan="2" Visibility="Collapsed" HandleTemplate="{StaticResource HorizontalResizeTemplate}" DragStarted="OnEditorResizeStarted" DragDelta="OnEditorResizeDelta" KeyDown="OnEditorResizeKeyDown" AutomationProperties.Name="エディタとチャットの幅を調整" ToolTipService.ToolTip="ドラッグして左右の幅を調整"/>
             <Grid x:Name="ConversationPane" Grid.Column="2">
             <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="OnChatSizeChanged" ViewChanged="OnChatViewChanged"><StackPanel x:Name="ChatMessages" Spacing="18" Padding="0,12,12,16"/></ScrollViewer>
+            <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="OnChatSizeChanged" ViewChanged="OnChatViewChanged"><ItemsRepeater x:Name="ChatMessages" Margin="0,12,12,16"><ItemsRepeater.Layout><StackLayout Spacing="18"/></ItemsRepeater.Layout></ItemsRepeater></ScrollViewer>
             <Grid x:Name="ChatMapHost" Visibility="Collapsed"/>
             <Grid x:Name="ChatActivityPanel" Grid.Row="1" HorizontalAlignment="Left" Visibility="Collapsed" Opacity="0.6" ColumnSpacing="6" SizeChanged="OnConsoleLayoutChanged">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

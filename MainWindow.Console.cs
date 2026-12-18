@@ -13,7 +13,7 @@ public sealed partial class MainWindow
 
     private async void OnToggleConsole(object sender, RoutedEventArgs e)
     {
-        if (currentChat == null) { UpdateConsoleButton(); return; }
+        if (currentChat == null || string.IsNullOrEmpty(currentChat.Workspace)) { UpdateConsoleButton(); return; }
         var session = currentChat;
         var open = settings.ConsoleExpanded != true;
         settings.ConsoleExpanded = open;
@@ -28,7 +28,8 @@ public sealed partial class MainWindow
 
     private void RestoreConsoleVisibility()
     {
-        if (currentChat == null || settings.ConsoleExpanded != true) { ConsolePanel.Visibility = Visibility.Collapsed; return; }
+        ChatConsoleButton.IsEnabled = !string.IsNullOrEmpty(currentChat?.Workspace);
+        if (!ChatConsoleButton.IsEnabled || currentChat == null || settings.ConsoleExpanded != true) { ConsolePanel.Visibility = Visibility.Collapsed; return; }
         if (WorkspaceFor(currentChat) is { IsContainer: true } workspace && !selectedContainers.Contains(workspace.Id)) { ConsolePanel.Visibility = Visibility.Collapsed; return; }
         if (!RootLayout.IsLoaded || failedConsoleRestores.Contains(currentChat.Id)) return;
         if (consoleChatId == currentChat.Id && ConsolePanel.Visibility == Visibility.Visible && CurrentConsole is { IsFaulted: false } existing &&
@@ -38,7 +39,7 @@ public sealed partial class MainWindow
 
     private async Task OpenConsoleAsync(ChatSession session)
     {
-        if (closing || currentChat != session || settings.ConsoleExpanded != true) return;
+        if (closing || currentChat != session || string.IsNullOrEmpty(session.Workspace) || settings.ConsoleExpanded != true) return;
         var sessionId = session.Id;
         TerminalView? created = null;
         try {
@@ -59,7 +60,7 @@ public sealed partial class MainWindow
                 SetConsoleHeight(double.IsFinite(settings.ConsoleHeight) ? settings.ConsoleHeight : 280);
                 await Task.WhenAll(created.InitializeAsync(), ready);
             }
-            if (closing || currentChat != session || settings.ConsoleExpanded != true) return;
+            if (closing || currentChat != session || string.IsNullOrEmpty(session.Workspace) || settings.ConsoleExpanded != true) return;
             foreach (var pair in consoles) pair.Value.Visibility = pair.Key == sessionId ? Visibility.Visible : Visibility.Collapsed;
             consoleChatId = sessionId;
             ConsolePanel.Visibility = Visibility.Visible;

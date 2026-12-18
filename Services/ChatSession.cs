@@ -97,11 +97,14 @@ public sealed class ChatWorkspace
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Directory { get; set; } = "";
     public string DisplayName { get; set; } = "";
+    // Retained for reading legacy workspace settings.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsDefault { get; set; }
     // Empty for a local workspace. The engine is persisted so a later change in
     // installed tools does not redirect an existing container to another engine.
     public string ContainerEngine { get; set; } = "";
     public string ContainerId { get; set; } = "";
+    public bool AutoPortForwarding { get; set; } = true;
     public List<ContainerPortMapping> PortMappings { get; set; } = new();
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsContainer => !string.IsNullOrWhiteSpace(ContainerId);
@@ -109,31 +112,24 @@ public sealed class ChatWorkspace
     public string Name => !string.IsNullOrWhiteSpace(DisplayName) ? DisplayName : Path.GetFileName(Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) is { Length: > 0 } name ? name : Directory;
     public override string ToString() => Name;
 
-    public static ChatWorkspace EnsureDefault(List<ChatWorkspace> workspaces, string documentsDirectory)
-    {
-        var existing = workspaces.FirstOrDefault(w => w.IsDefault);
-        if (existing != null) return existing;
-        if (string.IsNullOrWhiteSpace(documentsDirectory)) throw new DirectoryNotFoundException("Documents フォルダーの場所を取得できません。");
-        var workspace = new ChatWorkspace { Directory = documentsDirectory, DisplayName = "デフォルト", IsDefault = true };
-        workspaces.Add(workspace);
-        return workspace;
-    }
-
-    public static List<ChatSession> Reconcile(List<ChatWorkspace> workspaces, IEnumerable<ChatSession> sessions, string defaultDirectory)
+    public static List<ChatSession> Reconcile(List<ChatWorkspace> workspaces, IEnumerable<ChatSession> sessions)
     {
         var changed = new List<ChatSession>();
         foreach (var session in sessions) {
             var workspace = workspaces.FirstOrDefault(w => w.Id == session.WorkspaceId);
-            if (workspace == null) {
-                var path = string.IsNullOrWhiteSpace(session.Workspace) ? defaultDirectory : session.Workspace;
+            if (workspace == null && !string.IsNullOrWhiteSpace(session.Workspace)) {
+                var path = session.Workspace;
                 workspace = workspaces.FirstOrDefault(w => string.Equals(w.Directory.TrimEnd('\\', '/'), path.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
                 if (workspace == null) { workspace = new ChatWorkspace { Directory = path }; workspaces.Add(workspace); }
             }
-            if (session.WorkspaceId == workspace.Id && session.Workspace == workspace.Directory) continue;
-            session.WorkspaceId = workspace.Id;
-            session.Workspace = workspace.Directory;
+            var id = workspace is { IsDefault: false } ? workspace.Id : "";
+            var directory = workspace is { IsDefault: false } ? workspace.Directory : "";
+            if (session.WorkspaceId == id && session.Workspace == directory) continue;
+            session.WorkspaceId = id;
+            session.Workspace = directory;
             changed.Add(session);
         }
+        workspaces.RemoveAll(w => w.IsDefault);
         return changed;
     }
 }

@@ -18,6 +18,7 @@ openwebui/
 __pycache__/
 node_modules/
 .npm-cache/
+.dotnet-cli/
 .playwright-mcp/
 .playwright/
 ms-playwright/

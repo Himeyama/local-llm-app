@@ -17,6 +17,18 @@ internal sealed class ContainerPortForwarding : IDisposable
 {
     private readonly Dictionary<int, Forwarder> forwards = new();
 
+    internal static HashSet<int> ParseListeningPorts(string output)
+    {
+        HashSet<int> ports = new();
+        foreach (string line in output.Split('\n')) {
+            string[] fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length < 4 || fields[3] != "0A") continue;
+            int colon = fields[1].LastIndexOf(':');
+            if (colon >= 0 && int.TryParse(fields[1][(colon + 1)..], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int port) && port is >= 1 and <= 65535) ports.Add(port);
+        }
+        return ports;
+    }
+
     public void Apply(ContainerRuntime runtime, string id, IReadOnlyList<ContainerPortMapping> mappings)
     {
         if (mappings.Any(m => m.WindowsPort is < 1 or > 65535 || m.ContainerPort is < 1 or > 65535) ||
