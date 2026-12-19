@@ -422,7 +422,7 @@ public sealed partial class MainWindow
             return;
         }
         bool busy = chatCancellation != null || handlingChatCommand;
-        SendChatButton.IsEnabled = !gitBusy && (ChatAvailable || ChatCommands.Parse(ChatInput.Text) == "clear");
+        SendChatButton.IsEnabled = activeMcpTurn == null && !gitBusy && (ChatAvailable || ChatCommands.Parse(ChatInput.Text) == "clear");
         StopChatButton.IsEnabled = chatCancellation != null || chatCommandCancellation != null;
         SendChatButton.Visibility = Visibility.Visible;
         StopChatButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
@@ -806,9 +806,12 @@ public sealed partial class MainWindow
         ? settings.LlamaCpp.ChatReasoningOverride ?? LlamaCppSettings.DefaultChatReasoningEffort
         : settings.ChatReasoningEffort;
 
+    bool chatReasoningDialogOpen;
+
     private async void OnChatReasoningSettings(object sender, RoutedEventArgs e)
     {
-        if (chatCancellation != null) return;
+        if (chatCancellation != null || chatReasoningDialogOpen) return;
+        chatReasoningDialogOpen = true;
         try
         {
             bool useLlamaCpp = UsesLlamaCppForChat;
@@ -855,6 +858,7 @@ public sealed partial class MainWindow
             await dialog.ShowAsync();
         }
         catch (Exception ex) { if (!closing) ShowError(ex.Message); }
+        finally { chatReasoningDialogOpen = false; }
     }
 
     private void OnAttachImage(object sender, RoutedEventArgs e)
@@ -907,7 +911,14 @@ public sealed partial class MainWindow
         }
         else { chatSpinnerTimer.Stop(); ChatActivitySpinner.Text = ""; ChatActivitySpinner.Visibility = Visibility.Collapsed; }
     }
-    private void OnStopChat(object sender, RoutedEventArgs e) { interruptChatTurn = false; chatCommandCancellation?.Cancel(); chatCancellation?.Cancel(); SetChatActivity("停止しています…"); }
+    private void OnStopChat(object sender, RoutedEventArgs e)
+    {
+        interruptChatTurn = false;
+        chatCommandCancellation?.Cancel();
+        if (activeMcpTurn is { } turn) CancelMcpTurn(turn);
+        else chatCancellation?.Cancel();
+        SetChatActivity("停止しています…");
+    }
     private void OnChatInputGotFocus(object sender, RoutedEventArgs e) => ChatComposerOutline.Fill = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
     private void OnChatInputLostFocus(object sender, RoutedEventArgs e) => ChatComposerOutline.Fill = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextControlBorderBrush"];
     private void OnChatKeyDown(object sender, KeyRoutedEventArgs e)
@@ -919,7 +930,7 @@ public sealed partial class MainWindow
 
     private async Task SendChatAsync()
     {
-        if (closing || gitBusy || currentChat == null) return;
+        if (closing || gitBusy || activeMcpTurn != null || currentChat == null) return;
         var text = ChatInput.Text.Trim(); var session = currentChat;
         if (text.Equals("/goal", StringComparison.OrdinalIgnoreCase)) { ShowError("/goal の後に目標を入力してください。"); return; }
         if (ChatCommands.Parse(text) is { } command) { await RunChatCommandAsync(command, session); return; }
@@ -1039,7 +1050,7 @@ public sealed partial class MainWindow
         PendingChatScroll.Visibility = PendingChatMessages.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private async Task<bool> GenerateChatTurnAsync(ChatSession session, JsonObject? message, Queue<JsonObject> pending)
+    private async Task<bool> GenerateChatTurnAsync(ChatSession session, JsonObject? message, Queue<JsonObject> pending, bool enableToolCalls = true)
     {
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         ChatSession? generationSession = null;
@@ -1065,9 +1076,9 @@ public sealed partial class MainWindow
             streamingProgress = null;
             UpdateChatControls(); RenderConversation(); RefreshSessions();
             followChat = true; ScrollChatToEnd();
-            PageTitle.Text = session.Title;
+            if (page == "chat") PageTitle.Text = session.Title;
             SetChatActivity("回答を待っています…");
-            if (chatWorkspace is { IsContainer: true }) {
+            if (enableToolCalls && chatWorkspace is { IsContainer: true }) {
                 selectedContainers.Add(chatWorkspace.Id);
                 await EnsureContainerRunningAsync(chatWorkspace, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
@@ -1102,10 +1113,10 @@ public sealed partial class MainWindow
             string provider = settings.ChatProvider, url = settings.GeminiUrl, authMethod = settings.GeminiAuthMethod, apiKey = settings.GeminiApiKey;
             await Task.Run(async () => {
                 async Task Generate(ChatSession target, bool allowTools, IProgress<ChatProgress> output, Action save) {
-                    if (provider == "gemini") await new GeminiChatClient(chatHttp, url, authMethod, apiKey).GenerateAsync(target, tools, output, save, cancellation.Token, reasoningEffort, allowTools);
-                    else await new ChatClient(chatHttp).GenerateAsync(target, tools, output, save, cancellation.Token, reasoningEffort, allowTools);
+                    if (provider == "gemini") await new GeminiChatClient(chatHttp, url, authMethod, apiKey).GenerateAsync(target, tools, output, save, cancellation.Token, reasoningEffort, allowTools, enableToolCalls);
+                    else await new ChatClient(chatHttp).GenerateAsync(target, tools, output, save, cancellation.Token, reasoningEffort, allowTools, enableToolCalls);
                 }
-                var goal = ChatGoal.FindActive(generationSession);
+                var goal = enableToolCalls ? ChatGoal.FindActive(generationSession) : null;
                 if (goal == null) await Generate(generationSession, true, progress, saveGeneration);
                 else await ChatGoal.RunAsync(generationSession, goal, Generate, progress, saveGeneration, cancellation.Token);
             });

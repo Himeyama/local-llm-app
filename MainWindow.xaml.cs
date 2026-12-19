@@ -75,6 +75,7 @@ public sealed partial class MainWindow : Window
         InitializeGit();
         InitializeChat();
         InitializeInvestigation();
+        Closed += (_, _) => CloseMcp();
         RestoreHistoryLayout();
         BuildPage();
         timer.Start();
@@ -338,6 +339,8 @@ public sealed partial class MainWindow : Window
         switch (page)
         {
             case "server":
+                SettingCard("アプリ操作 MCP", "この PC 上の AI クライアントにアプリ操作を許可します。", Button("MCP 接続を管理", () => _ = ShowMcpAsync()));
+                BeginSettingGroup();
                 string[] themes = ["auto", "light", "dark"];
                 ComboBox theme = SettingCard("テーマ", "変更はすぐに反映され、自動保存されます。",
                     new ComboBox { ItemsSource = new[] { "自動", "ライト", "ダーク" }, SelectedIndex = Math.Max(0, Array.IndexOf(themes, settings.AppTheme)) });
@@ -497,18 +500,23 @@ public sealed partial class MainWindow : Window
         saveServerSettings?.Invoke();
         StartServer(new() { ["ModelPath"] = settings.ModelPath, ["MmprojPath"] = settings.MmprojPath, ["ServerExe"] = settings.ServerExe });
     });
-    private void StartServer(Dictionary<string, string?> args)
+    private void StartServer(Dictionary<string, string?> args, bool reportValidationInGui = true)
     {
         if (serverStatus.IsStarting || runner.IsRunning("llama-server")) return;
         if (serverStatus.IsConnected) return;
         var modelPath = AssetPath(args.GetValueOrDefault("ModelPath"), Settings.DefaultModelPath);
         var mmprojPath = AssetPath(args.GetValueOrDefault("MmprojPath"), Settings.DefaultMmprojPath);
         var exePath = AssetPath(args.GetValueOrDefault("ServerExe"), Settings.DefaultServerExe);
-        if (modelPath.Length == 0) { ShowServerValidationError("モデルが選択されていません。サーバー設定で GGUF モデルを選択してください。"); return; }
-        if (!File.Exists(modelPath)) { ShowServerValidationError("モデルが見つかりません: " + modelPath); return; }
+        void ValidationError(string message)
+        {
+            if (!reportValidationInGui) throw new InvalidOperationException(message);
+            ShowServerValidationError(message);
+        }
+        if (modelPath.Length == 0) { ValidationError("モデルが選択されていません。サーバー設定で GGUF モデルを選択してください。"); return; }
+        if (!File.Exists(modelPath)) { ValidationError("モデルが見つかりません: " + modelPath); return; }
         bool useLlamaCpp = !Settings.IsNativeServer(exePath);
         if (mmprojPath.Length > 0 && useLlamaCpp && !File.Exists(mmprojPath))
-        { ShowServerValidationError("画像入力用 mmproj が見つかりません: " + mmprojPath); return; }
+        { ValidationError("画像入力用 mmproj が見つかりません: " + mmprojPath); return; }
         args["ModelPath"] = modelPath; args["MmprojPath"] = mmprojPath; args["ServerExe"] = exePath;
         localVisionEnabled = mmprojPath.Length > 0 && useLlamaCpp;
         AddServerRuntimeArguments(args, useLlamaCpp);

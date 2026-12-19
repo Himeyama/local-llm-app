@@ -6,10 +6,11 @@ namespace LocalLlm.Gui.Services;
 // The configured URL is the complete proxy endpoint, not a Google SDK base URL.
 public sealed class GeminiChatClient(HttpClient client, string url, string authMethod = "none", string apiKey = "")
 {
-    public async Task GenerateAsync(ChatSession session, ChatTools tools, IProgress<ChatProgress> progress, Action save, CancellationToken ct, string reasoningEffort = "xhigh", bool allowTools = true)
+    public async Task GenerateAsync(ChatSession session, ChatTools tools, IProgress<ChatProgress> progress, Action save, CancellationToken ct, string reasoningEffort = "xhigh", bool allowTools = true, bool enableToolCalls = true)
     {
         string thinkingLevel = reasoningEffort switch { "none" => "minimal", "low" => "low", "medium" => "medium", "xhigh" => "high", _ => throw new ArgumentException("未対応の推論レベルです。") };
-        var runtimeEnvironment = allowTools ? await tools.RuntimeEnvironmentAsync(ct) : "";
+        bool useTools = allowTools && enableToolCalls;
+        var runtimeEnvironment = useTools ? await tools.RuntimeEnvironmentAsync(ct) : "";
         JsonArray contents = new();
         if (session.Summary.Length > 0) contents.Add(Content("user", new JsonObject { ["text"] = "会話の要約: " + session.Summary }));
         foreach (JsonObject message in session.Messages.Skip(ChatCompaction.Start(session)))
@@ -40,7 +41,11 @@ public sealed class GeminiChatClient(HttpClient client, string url, string authM
         for (int turn = 0; turn < 32; turn++)
         {
             JsonObject request = new() { ["contents"] = contents.DeepClone(), ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray { new JsonObject { ["text"] = ChatEnvironment.DisplayLanguage() + "\n" + runtimeEnvironment + "\nReply in the user's language. Use tools when needed; never pretend to access files. When command output may be long, filter it or select the relevant range in the command to reduce token use. Workspace: " + tools.WorkspaceDescription } } }, ["tools"] = new JsonArray { new JsonObject { ["functionDeclarations"] = declarations.DeepClone() } } };
-            if (!allowTools) request.Remove("tools");
+            if (!useTools) request.Remove("tools");
+            if (!enableToolCalls)
+                request["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject {
+                    ["text"] = ChatEnvironment.DisplayLanguage() + "\nNo tools are available for this turn. Do not claim to have performed external actions."
+                }) };
             request["generationConfig"] = new JsonObject { ["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = thinkingLevel, ["includeThoughts"] = true } };
             using HttpRequestMessage httpRequest = new(HttpMethod.Post, url) { Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json") };
             switch (authMethod)
@@ -99,7 +104,7 @@ public sealed class GeminiChatClient(HttpClient client, string url, string authM
                 if (reasoning.Length > 0) assistant["reasoning_content"] = reasoning.ToString();
                 session.Messages.Add(assistant); save(); progress.Report(new("", "完了")); return;
             }
-            if (!allowTools) throw new IOException("判定中にツール呼び出しが返されました。");
+            if (!useTools) throw new IOException("ツールを利用できない応答でツール呼び出しが返されました。");
             contents.Add(new JsonObject { ["role"] = "model", ["parts"] = modelParts });
             JsonArray results = new(); JsonArray storedCalls = new();
             foreach (JsonNode? call in calls) {
