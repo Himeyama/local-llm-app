@@ -59,7 +59,12 @@ public sealed partial class MainWindow : Window
             }
             else return;
             UpdateStatus();
-            if (code != 0 && !stopRequested) ShowError($"{name} が終了しました（コード {code}）。ログを確認してください。");
+            if (code != 0 && !stopRequested)
+            {
+                var advice = name == "llama-server" && serverStatus.FailureAdvice.Length > 0
+                    ? serverStatus.FailureAdvice : "ログを確認してください。";
+                ShowError($"{name} が終了しました（コード {code}）。{advice}");
+            }
         });
         timer.Tick += async (_, _) => await RefreshStatusAsync();
         spinnerTimer.Tick += (_, _) => { serverStatus.Tick(); UpdateStatus(); };

@@ -41,6 +41,19 @@ startup.SetConnection(true, "test-model");
 Assert(!startup.IsStarting && startup.Spinner == "" && startup.Message.Contains("test-model"), "Successful probe must stop spinner and show model");
 startup.Begin(); startup.Finish(1);
 Assert(!startup.IsStarting && startup.Spinner == "" && startup.Message.Contains("1"), "Failed process must stop spinner");
+Assert(startup.FailureAdvice == "", "Unrecognized failure must keep the generic advice");
+startup.Begin();
+startup.ObserveLog("E mtmd_get_memory_usage: error: load_hparams: unknown projector type: muse-glimmer-1.5");
+startup.ObserveLog("W llama_init_from_model: context type MTP requested but model doesn't contain MTP layers");
+startup.ObserveLog("E srv server_run_i: exiting due to model loading error");
+startup.Finish(1);
+Assert(startup.FailureAdvice.Contains("画像入力用 mmproj") && startup.FailureAdvice.Contains("MTP 先読みトークン数"),
+    "Recognized startup errors must give both settings to change");
+startup.Begin();
+startup.ObserveLog("E mtmd_init_from_file: error: load_hparams: unknown projector type: muse-glimmer-1.5");
+startup.Finish(1);
+Assert(startup.FailureAdvice.Contains("画像入力用 mmproj") && !startup.FailureAdvice.Contains("MTP"),
+    "Projector-only failures must not repeat the previous launch's MTP advice");
 startup.Begin(); startup.Failed();
 Assert(!startup.IsStarting && startup.Message.Contains("失敗"), "Launch exception must stop spinner");
 startup.Begin(); startup.Finish(0);
