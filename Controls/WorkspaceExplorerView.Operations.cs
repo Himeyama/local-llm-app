@@ -80,28 +80,34 @@ public sealed partial class WorkspaceExplorerView
         return result;
     }
 
-    private async Task DeleteItemAsync(WorkspaceEntry entry)
+    private WorkspaceEntry[] SelectedEntries(WorkspaceEntry fallback) =>
+        WalkNodes().Select(node => (WorkspaceEntry)node.Content).Where(entry => selectedPaths.Contains(entry.Path)).DefaultIfEmpty(fallback).ToArray();
+
+    private async Task DeleteItemsAsync(WorkspaceEntry[] entries)
     {
         var operations = new WorkspaceFileOperations(workspace);
-        if (operations.IsRoot(entry.Path)) throw new IOException("作業フォルダー自体は削除できません。");
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = $"「{entry.Name}」を削除しますか？",
-            Content = new TextBlock { Text = entry.Path + (entry.IsDirectory ? "\n\nフォルダー内の項目も含めて完全に削除します。" : "\n\n完全に削除します。") + "この操作は元に戻せません。", TextWrapping = TextWrapping.Wrap },
+        if (entries.Any(entry => operations.IsRoot(entry.Path))) throw new IOException("作業フォルダー自体は削除できません。");
+        var paths = entries.Select(entry => entry.Path).Where(path => !entries.Any(other => !other.Path.Equals(path, StringComparison.OrdinalIgnoreCase) && other.IsDirectory && path.StartsWith(Path.TrimEndingDirectorySeparator(other.Path) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))).ToArray();
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = entries.Length == 1 ? $"「{entries[0].Name}」を削除しますか？" : $"選択した {entries.Length} 項目を削除しますか？",
+            Content = new TextBlock { Text = string.Join("\n", paths) + "\n\nフォルダー内の項目も含めて完全に削除します。この操作は元に戻せません。", TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = "削除", CloseButtonText = "キャンセル", DefaultButton = ContentDialogButton.Close };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await Task.Run(() => operations.Delete(entry.Path));
-        await ReloadAsync(Path.GetDirectoryName(entry.Path));
+        await Task.Run(() => { foreach (var path in paths) operations.Delete(path); });
+        await ReloadAsync(Path.GetDirectoryName(paths[0]));
     }
 
-    private async Task CopyItemAsync(WorkspaceEntry entry, bool cut)
+    private async Task CopyItemsAsync(WorkspaceEntry[] entries, bool cut)
     {
         var operations = new WorkspaceFileOperations(workspace);
-        if (operations.IsRoot(entry.Path)) throw new IOException("作業フォルダー自体は切り取り・コピーできません。");
-        IStorageItem item = entry.IsDirectory ? await StorageFolder.GetFolderFromPathAsync(entry.Path) : await StorageFile.GetFileFromPathAsync(entry.Path);
+        if (entries.Any(entry => operations.IsRoot(entry.Path))) throw new IOException("作業フォルダー自体は切り取り・コピーできません。");
+        var items = new List<IStorageItem>();
+        foreach (var entry in entries.Where(entry => !entries.Any(other => !other.Path.Equals(entry.Path, StringComparison.OrdinalIgnoreCase) && other.IsDirectory && entry.Path.StartsWith(Path.TrimEndingDirectorySeparator(other.Path) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))))
+            items.Add(entry.IsDirectory ? await StorageFolder.GetFolderFromPathAsync(entry.Path) : await StorageFile.GetFileFromPathAsync(entry.Path));
         var package = new DataPackage { RequestedOperation = cut ? DataPackageOperation.Move : DataPackageOperation.Copy };
-        package.SetStorageItems(new[] { item });
+        package.SetStorageItems(items);
         package.SetData(ClipboardMarker, Guid.NewGuid().ToString("N"));
         Clipboard.SetContent(package);
-        ShowStatus((cut ? "切り取り: " : "コピー: ") + entry.Name);
+        ShowStatus((cut ? "切り取り: " : "コピー: ") + (entries.Length == 1 ? entries[0].Name : $"{entries.Length} 項目"));
     }
 
     private Task CopyPathAsync(WorkspaceEntry entry, bool relative)
@@ -161,7 +167,8 @@ public sealed partial class WorkspaceExplorerView
         var positioned = args.TryGetPosition(tree, out var point);
         node ??= positioned ? tree.RootNodes.FirstOrDefault() : tree.SelectedNode ?? tree.RootNodes.FirstOrDefault();
         if (node?.Content is not WorkspaceEntry entry) return;
-        tree.SelectedNode = node;
+        if (!selectedPaths.Contains(entry.Path)) tree.SelectedNode = node;
+        var selected = SelectedEntries(entry);
         bool editable = !new WorkspaceFileOperations(workspace).IsRoot(entry.Path);
         bool canPaste;
         try { canPaste = entry.CanExpand && Clipboard.GetContent().Contains(StandardDataFormats.StorageItems); }
@@ -178,15 +185,15 @@ public sealed partial class WorkspaceExplorerView
             AddMenu(menu, "新しいフォルダー", "\uE8B7", () => CreateItemAsync(true, entry.Path));
             menu.Items.Add(new MenuFlyoutSeparator());
         }
-        AddMenu(menu, "切り取り", "\uE8C6", () => CopyItemAsync(entry, true), editable, "Ctrl+X");
-        AddMenu(menu, "コピー", "\uE8C8", () => CopyItemAsync(entry, false), editable, "Ctrl+C");
+        AddMenu(menu, "切り取り", "\uE8C6", () => CopyItemsAsync(selected, true), editable, "Ctrl+X");
+        AddMenu(menu, "コピー", "\uE8C8", () => CopyItemsAsync(selected, false), editable, "Ctrl+C");
         AddMenu(menu, "貼り付け", "\uE77F", () => PasteAsync(entry), canPaste, "Ctrl+V", pasteIcon: true);
         menu.Items.Add(new MenuFlyoutSeparator());
         AddMenu(menu, "パスのコピー", "\uE71B", () => CopyPathAsync(entry, false));
         AddMenu(menu, "相対パスのコピー", "\uE71B", () => CopyPathAsync(entry, true));
         menu.Items.Add(new MenuFlyoutSeparator());
-        AddMenu(menu, "名前の変更", "\uE8AC", () => RenameItemAsync(entry), editable, "F2");
-        AddMenu(menu, "削除", "\uE74D", () => DeleteItemAsync(entry), editable, "Delete");
+        AddMenu(menu, "名前の変更", "\uE8AC", () => RenameItemAsync(entry), editable && selected.Length == 1, "F2");
+        AddMenu(menu, "削除", "\uE74D", () => DeleteItemsAsync(selected), editable, "Delete");
         args.Handled = true;
         if (positioned) menu.ShowAt(tree, new FlyoutShowOptions { Position = point });
         else menu.ShowAt(tree.ContainerFromNode(node) as FrameworkElement ?? tree);

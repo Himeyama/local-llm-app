@@ -23,6 +23,9 @@ public sealed partial class WorkspaceExplorerView : Grid
     private int version;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer refreshTimer;
     private bool refreshChecking;
+    private readonly HashSet<string> selectedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private string? selectionAnchor;
+    private bool changingSelection;
 
     public WorkspaceExplorerView()
     {
@@ -42,11 +45,21 @@ public sealed partial class WorkspaceExplorerView : Grid
             else if (args.InvokedItem is TreeViewNode { Content: WorkspaceEntry { IsDirectory: false } entry }) OpenFile(entry);
         };
         tree.ContextRequested += OnContextRequested;
+        tree.SelectionChanged += (_, _) => {
+            if (changingSelection) return;
+            selectedPaths.Clear();
+            if (tree.SelectedNode?.Content is WorkspaceEntry selected) {
+                selectedPaths.Add(selected.Path);
+                selectionAnchor = selected.Path;
+            }
+            UpdateSelectionVisuals();
+        };
         tree.PreviewKeyDown += OnKeyDown;
     }
 
     private void OnWorkspaceNodeLoaded(object sender, RoutedEventArgs args)
     {
+        UpdateSelectionVisual((Grid)sender);
         // Keep WinUI's item template and adjust the two spacing values it doesn't expose.
         Grid? itemLayout = null;
         for (DependencyObject? parent = VisualTreeHelper.GetParent((Grid)sender);
@@ -76,6 +89,75 @@ public sealed partial class WorkspaceExplorerView : Grid
             return;
         }
     }
+
+    private IEnumerable<TreeViewNode> VisibleNodes()
+    {
+        foreach (var root in tree.RootNodes)
+            foreach (var node in Visible(root)) yield return node;
+        static IEnumerable<TreeViewNode> Visible(TreeViewNode node)
+        {
+            yield return node;
+            if (node.IsExpanded)
+                foreach (var child in node.Children)
+                    foreach (var nested in Visible(child)) yield return nested;
+        }
+    }
+
+    private void OnNodePointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (!args.GetCurrentPoint((Grid)sender).Properties.IsLeftButtonPressed ||
+            ((Grid)sender).Tag is not WorkspaceEntry entry) return;
+        bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (!ctrl && !shift) {
+            selectedPaths.Clear();
+            selectedPaths.Add(entry.Path);
+            selectionAnchor = entry.Path;
+            UpdateSelectionVisuals();
+            return;
+        }
+        var nodes = VisibleNodes().ToArray();
+        var target = Array.FindIndex(nodes, n => n.Content is WorkspaceEntry e && e.Path.Equals(entry.Path, StringComparison.OrdinalIgnoreCase));
+        if (target < 0) return;
+        if (shift) {
+            var anchor = Array.FindIndex(nodes, n => n.Content is WorkspaceEntry e && e.Path.Equals(selectionAnchor, StringComparison.OrdinalIgnoreCase));
+            if (anchor < 0) anchor = target;
+            if (!ctrl) selectedPaths.Clear();
+            for (int i = Math.Min(anchor, target); i <= Math.Max(anchor, target); i++)
+                selectedPaths.Add(((WorkspaceEntry)nodes[i].Content).Path);
+        }
+        else {
+            if (!selectedPaths.Remove(entry.Path)) selectedPaths.Add(entry.Path);
+            selectionAnchor = entry.Path;
+        }
+        changingSelection = true;
+        try { tree.SelectedNode = selectedPaths.Contains(entry.Path) ? nodes[target] : nodes.FirstOrDefault(n => n.Content is WorkspaceEntry e && selectedPaths.Contains(e.Path)); }
+        finally { changingSelection = false; }
+        UpdateSelectionVisuals();
+        args.Handled = true;
+    }
+
+    private void UpdateSelectionVisuals()
+    {
+        foreach (var node in WalkNodes()) {
+            if (tree.ContainerFromNode(node) is TreeViewItem item && FindNodeGrid(item) is Grid grid)
+                UpdateSelectionVisual(grid);
+        }
+    }
+
+    private static Grid? FindNodeGrid(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++) {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is Grid { Tag: WorkspaceEntry } grid) return grid;
+            if (FindNodeGrid(child) is Grid found) return found;
+        }
+        return null;
+    }
+
+    private void UpdateSelectionVisual(Grid grid) => grid.Background =
+        grid.Tag is WorkspaceEntry entry && selectedPaths.Contains(entry.Path)
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(80, 0, 120, 215)) : null;
 
     static readonly CompactIndentationConverter compactIndentation = new();
 
@@ -119,6 +201,7 @@ public sealed partial class WorkspaceExplorerView : Grid
     {
         var expanded = WalkNodes().Where(node => node.IsExpanded).Select(node => ((WorkspaceEntry)node.Content).Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var selectedPath = revealPath ?? (tree.SelectedNode?.Content as WorkspaceEntry)?.Path;
+        var previousSelection = revealPath == null ? selectedPaths.ToArray() : Array.Empty<string>();
         var revision = ++version;
         tree.RootNodes.Clear(); loading.Clear(); status.Visibility = Visibility.Collapsed;
         if (workspace.Length == 0) return;
@@ -138,6 +221,12 @@ public sealed partial class WorkspaceExplorerView : Grid
             await RestoreExpandedAsync(root, expanded, revision);
             if (revision == version && selectedPath != null)
                 tree.SelectedNode = WalkNodes().FirstOrDefault(node => ((WorkspaceEntry)node.Content).Path.Equals(selectedPath, StringComparison.OrdinalIgnoreCase));
+            if (revision == version && previousSelection.Length > 0) {
+                var existing = WalkNodes().Select(node => ((WorkspaceEntry)node.Content).Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                selectedPaths.Clear();
+                foreach (var item in previousSelection) if (existing.Contains(item)) selectedPaths.Add(item);
+                UpdateSelectionVisuals();
+            }
         }
         catch (Exception ex) { if (revision == version) ShowStatus(ex.Message); }
     }
@@ -214,11 +303,11 @@ public sealed partial class WorkspaceExplorerView : Grid
         if (tree.SelectedNode is not { Content: WorkspaceEntry entry } node) return;
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         Func<Task>? action = args.Key switch {
-            VirtualKey.C when ctrl => () => CopyItemAsync(entry, false),
-            VirtualKey.X when ctrl => () => CopyItemAsync(entry, true),
+            VirtualKey.C when ctrl => () => CopyItemsAsync(SelectedEntries(entry), false),
+            VirtualKey.X when ctrl => () => CopyItemsAsync(SelectedEntries(entry), true),
             VirtualKey.V when ctrl => () => PasteAsync(entry),
-            VirtualKey.F2 => () => RenameItemAsync(entry),
-            VirtualKey.Delete => () => DeleteItemAsync(entry),
+            VirtualKey.F2 when selectedPaths.Count <= 1 => () => RenameItemAsync(entry),
+            VirtualKey.Delete => () => DeleteItemsAsync(SelectedEntries(entry)),
             _ => null
         };
         if (action != null) { args.Handled = true; await RunCommandAsync(action); return; }

@@ -30,7 +30,7 @@
       </Setter.Value></Setter>
     </Style>
     <DataTemplate x:Key="WorkspaceNodeTemplate" x:DataType="TreeViewNode">
-      <Grid ColumnSpacing="8" Tag="{x:Bind Content}" Loaded="OnWorkspaceNodeLoaded"
+      <Grid ColumnSpacing="8" Tag="{x:Bind Content}" Loaded="OnWorkspaceNodeLoaded" PointerPressed="OnNodePointerPressed"
             ToolTipService.ToolTip="{x:Bind ((services:WorkspaceEntry)Content).Path}"
             AutomationProperties.Name="{x:Bind ((services:WorkspaceEntry)Content).Name}">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
