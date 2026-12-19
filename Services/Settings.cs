@@ -46,6 +46,7 @@ public sealed class Settings
     public double EditorWidthRatio { get; set; } = 0.5;
     public double HistoryPaneWidth { get; set; } = 240;
     public double ExplorerPaneHeight { get; set; } = 240;
+    public double RequestLogListWidth { get; set; } = 360;
     public double GitPaneHeight { get; set; } = 320;
     public bool ExplorerSectionExpanded { get; set; } = true;
     public bool ChatSectionExpanded { get; set; } = true;

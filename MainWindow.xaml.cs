@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
         if (File.Exists(iconPath)) AppWindow.SetIcon(iconPath);
+        RequestLogHandler.Recorded += OnRequestRecorded;
         Title = "Local LLM — ローカル AI ワークスペース";
         InitializeWindowChrome();
         ResizeInitialWindow();
@@ -68,7 +69,7 @@ public sealed partial class MainWindow : Window
         });
         timer.Tick += async (_, _) => await RefreshStatusAsync();
         spinnerTimer.Tick += (_, _) => { serverStatus.Tick(); UpdateStatus(); };
-        Closed += (_, _) => { closing = true; timer.Stop(); spinnerTimer.Stop(); runner.Dispose(); http.Dispose(); };
+        Closed += (_, _) => { closing = true; RequestLogHandler.Recorded -= OnRequestRecorded; timer.Stop(); spinnerTimer.Stop(); runner.Dispose(); http.Dispose(); };
         ready = true;
         InitializeEditor();
         InitializeGit();
@@ -309,7 +310,7 @@ public sealed partial class MainWindow : Window
         HistoryPane.Visibility = page == "chat" && historyExpanded ? Visibility.Visible : Visibility.Collapsed;
         AppTitleBar.IsPaneToggleButtonVisible = page == "chat";
         foreach (var menu in MenuRail.Children.OfType<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton>()) menu.IsChecked = menu.Tag.ToString() == page;
-        PageTitle.Text = page switch { "chat" => currentChat?.Title ?? "チャット", "investigation" => "脆弱性診断 · プロトタイプ", "server" => "llama-server", "cli" => "Claude / Codex", _ => "ログ" };
+        PageTitle.Text = page switch { "chat" => currentChat?.Title ?? "チャット", "investigation" => "脆弱性診断 · プロトタイプ", "server" => "llama-server", "requests" => "LLM 通信ログ", "cli" => "Claude / Codex", _ => "ログ" };
         PageTitle.Visibility = page == "chat" ? Visibility.Collapsed : Visibility.Visible;
         PageLayout.RowSpacing = page == "chat" ? 0 : 16;
         // The resize handle occupies the last 8 pixels of HistoryPane: its center
@@ -328,7 +329,9 @@ public sealed partial class MainWindow : Window
         settingGroup = null;
         Form.Spacing = 16;
         ResizeForm(FormScroll.ActualWidth);
-        FormScroll.Visibility = page is "logs" or "chat" or "investigation" ? Visibility.Collapsed : Visibility.Visible;
+        FormScroll.Visibility = page is "logs" or "requests" or "chat" or "investigation" ? Visibility.Collapsed : Visibility.Visible;
+        RequestLogPanel.Visibility = page == "requests" ? Visibility.Visible : Visibility.Collapsed;
+        if (page == "requests") _ = EnsureRequestEditorAsync();
         LogScroll.Visibility = page == "logs" ? Visibility.Visible : Visibility.Collapsed;
         UpdateChatControls();
         UpdateEditorLayout();

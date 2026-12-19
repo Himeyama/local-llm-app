@@ -51,7 +51,7 @@ public sealed partial class MainWindow
         await dialog.ShowAsync();
     }
     private readonly ChatStore chatStore = new(Path.Combine(Settings.DataDirectory, "chats"));
-    private readonly HttpClient chatHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly HttpClient chatHttp = new(new RequestLogHandler()) { Timeout = Timeout.InfiniteTimeSpan };
     private readonly List<ChatSession> chatSessions = new();
     private readonly List<(string Name, string Data)> attachments = new();
     private readonly Dictionary<string, string> drafts = new();

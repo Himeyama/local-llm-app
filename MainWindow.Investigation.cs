@@ -10,7 +10,7 @@ namespace LocalLlm.Gui;
 public sealed partial class MainWindow
 {
     private readonly InvestigationStore investigationStore = new(Path.Combine(Settings.DataDirectory, "investigations"));
-    private readonly HttpClient investigationModel = new() { Timeout = TimeSpan.FromMinutes(10) };
+    private readonly HttpClient investigationModel = new(new RequestLogHandler()) { Timeout = TimeSpan.FromMinutes(10) };
     private readonly HttpClient investigationProbe = InvestigationRunner.CreateProbeClient();
     private List<Investigation> investigations = [];
     private Investigation? investigation;

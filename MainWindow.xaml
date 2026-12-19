@@ -72,6 +72,7 @@
         </ToggleButton>
         <ToggleButton Tag="server" Click="OnMenuClick" ToolTipService.ToolTip="llama-server" AutomationProperties.Name="llama-server"><SymbolIcon Symbol="Setting"/></ToggleButton>
         <ToggleButton Tag="cli" Click="OnMenuClick" ToolTipService.ToolTip="Claude / Codex" AutomationProperties.Name="Claude / Codex"><FontIcon Glyph="&#xE756;"/></ToggleButton>
+        <ToggleButton Tag="requests" Click="OnMenuClick" ToolTipService.ToolTip="LLM 通信ログ" AutomationProperties.Name="LLM 通信ログ"><SymbolIcon Symbol="List"/></ToggleButton>
         <ToggleButton Tag="logs" Click="OnMenuClick" ToolTipService.ToolTip="ログ" AutomationProperties.Name="ログ"><SymbolIcon Symbol="Document"/></ToggleButton>
       </StackPanel>
       <Grid x:Name="HistoryPane" Grid.Column="1" Width="240" Padding="8,6,8,12" SizeChanged="OnHistoryLayoutChanged">
@@ -116,6 +117,7 @@
           <ScrollViewer x:Name="FormScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" SizeChanged="OnFormSizeChanged">
             <StackPanel x:Name="Form" Spacing="16" HorizontalAlignment="Left" Margin="0,0,0,16"/>
           </ScrollViewer>
+          <Grid x:Name="RequestLogPanel" Grid.RowSpan="2" Visibility="Collapsed" SizeChanged="OnRequestLogSizeChanged"><Grid.ColumnDefinitions><ColumnDefinition x:Name="RequestLogListColumn" Width="360"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><ListView x:Name="RequestLogList" SelectionChanged="OnRequestLogSelected"/><local:HorizontalResizeHandle Grid.Column="1" HandleTemplate="{StaticResource HorizontalResizeTemplate}" DragStarted="OnRequestLogResizeStarted" DragDelta="OnRequestLogResizeDelta" KeyDown="OnRequestLogResizeKeyDown" AutomationProperties.Name="通信ログ一覧と詳細の幅を調整" ToolTipService.ToolTip="ドラッグして左右の幅を調整"/><Grid Grid.Column="2" RowSpacing="8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock x:Name="RequestLogEndpoint" Text="リクエストを選択してください" TextTrimming="CharacterEllipsis"/><WebView2 x:Name="RequestLogEditor" Grid.Row="1"/></Grid></Grid>
           <ScrollViewer x:Name="LogScroll" Grid.RowSpan="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
             <TextBlock x:Name="LogView" IsTextSelectionEnabled="True" TextWrapping="Wrap" FontFamily="Cascadia Code, Noto Sans JP" Padding="12" AutomationProperties.Name="ログ"/>
           </ScrollViewer>
