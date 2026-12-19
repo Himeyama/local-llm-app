@@ -69,8 +69,6 @@ public sealed partial class MainWindow
     private bool followChat = true;
     private bool updatingChatScroll;
     private double lastChatOffset;
-    private readonly List<UIElement> chatMessageElements = new();
-    private ChatSession? renderedChat;
     private ContentControl? streamingText;
     private ChatProgress? streamingProgress;
     private const string ChatSpinnerFrames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
@@ -461,12 +459,10 @@ public sealed partial class MainWindow
         var previousOffset = ChatScroll.VerticalOffset;
         updatingChatScroll = true;
         try {
-            if (renderedChat != currentChat) {
-                ChatMessages.ItemsSource = null;
-                streamingText = null;
-            }
+            // Measure variable-height messages before scrolling so the extent stays stable.
+            ChatMessages.Children.Clear();
+            streamingText = null;
             RenderConversationContent();
-            renderedChat = currentChat;
             UpdateChatMap();
         }
         finally {
@@ -481,9 +477,7 @@ public sealed partial class MainWindow
     private void RenderConversationContent()
     {
         if (currentChat == null) {
-            chatMessageElements.Clear();
-            chatMessageElements.Add(new TextBlock { Text = "「フォルダなし」の ＋ からチャットを作成できます。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 32, 0, 12) });
-            ChatMessages.ItemsSource = chatMessageElements.ToArray();
+            ChatMessages.Children.Add(new TextBlock { Text = "「フォルダなし」の ＋ からチャットを作成できます。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 32, 0, 12) });
             RefreshWorkspaceExplorer(); RestoreConsoleVisibility(); UpdateChatControls(); RenderPendingMessages();
             return;
         }
@@ -491,13 +485,12 @@ public sealed partial class MainWindow
             settings.LastChatId = currentChat.Id;
             try { settings.Save(); } catch (Exception ex) { ShowError("開いているチャットを記憶できません: " + ex.Message); }
         }
-        chatMessageElements.Clear(); streamingText = null;
         if (currentChat.Summary.Length > 0)
-            chatMessageElements.Add(new Expander { Header = "会話の要約", Content = RenderMarkdown(currentChat.Summary), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
+            ChatMessages.Children.Add(new Expander { Header = "会話の要約", Content = RenderMarkdown(currentChat.Summary), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
         if (currentChat.Messages.Count == 0 && currentChat.Summary.Length == 0)
         {
-            chatMessageElements.Add(new TextBlock { Text = "何をお手伝いしましょうか？", FontSize = 24, Margin = new Thickness(0, 32, 0, 12) });
-            chatMessageElements.Add(new TextBlock { Text = "画像について質問したり、ウェブを参照したり、作業フォルダーのファイルを検索・編集できます。", TextWrapping = TextWrapping.Wrap, Opacity = 0.65 });
+            ChatMessages.Children.Add(new TextBlock { Text = "何をお手伝いしましょうか？", FontSize = 24, Margin = new Thickness(0, 32, 0, 12) });
+            ChatMessages.Children.Add(new TextBlock { Text = "画像について質問したり、ウェブを参照したり、作業フォルダーのファイルを検索・編集できます。", TextWrapping = TextWrapping.Wrap, Opacity = 0.65 });
         }
         var toolItems = new List<Func<UIElement>>();
         var toolKeys = new List<string>();
@@ -505,7 +498,7 @@ public sealed partial class MainWindow
         void FlushToolItems()
         {
             if (toolItems.Count == 0) return;
-            if (toolLabels.Count < 2) { foreach (var item in toolItems) chatMessageElements.Add(item()); }
+            if (toolLabels.Count < 2) { foreach (var item in toolItems) ChatMessages.Children.Add(item()); }
             else
             {
                 var label = string.Join(" ", toolLabels.Distinct());
@@ -525,7 +518,7 @@ public sealed partial class MainWindow
                 SetExpanded(expandedChatDetails.Contains(groupKey));
                 toggle.Click += (_, _) => SetExpanded(content.Visibility != Visibility.Visible);
                 var group = new StackPanel { Spacing = 4 };
-                group.Children.Add(toggle); group.Children.Add(content); chatMessageElements.Add(group);
+                group.Children.Add(toggle); group.Children.Add(content); ChatMessages.Children.Add(group);
             }
             toolItems.Clear(); toolLabels.Clear(); toolKeys.Clear();
         }
@@ -607,27 +600,26 @@ public sealed partial class MainWindow
                 if (text.Length > 0) block.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = 15, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Noto Sans JP") });
                 var bubble = new SquircleBubble(block, (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentFillColorDefaultBrush"])
                     { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = ChatScroll.ActualWidth > 0 ? ChatScroll.ActualWidth * 0.8 : 520 };
-                chatMessageElements.Add(bubble);
+                ChatMessages.Children.Add(bubble);
             }
             else
             {
                 if (text.Length > 0) block.Children.Add(RenderMarkdown(text));
                 if (role == "assistant" && text.Length > 0) block.Children.Add(CreateMessageActions(text, message["display_timestamp"]?.GetValue<string>()));
                 if (toolTurn) FlushToolItems();
-                chatMessageElements.Add(block);
+                ChatMessages.Children.Add(block);
             }
         }
         FlushToolItems();
         if (chatCancellation != null)
         {
             streamingText = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = RenderStreamingProgress() };
-            chatMessageElements.Add(streamingText);
+            ChatMessages.Children.Add(streamingText);
         }
         else if (currentChat.Messages.LastOrDefault() is { } last && last["role"]?.GetValue<string>() == "assistant" && last["display_elapsed_seconds"]?.GetValue<long>() is long seconds && seconds >= 0)
         {
-            chatMessageElements.Add(new TextBlock { Text = $"作業時間: {seconds / 60:00}:{seconds % 60:00}", FontSize = 12, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Noto Sans JP"), Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            ChatMessages.Children.Add(new TextBlock { Text = $"作業時間: {seconds / 60:00}:{seconds % 60:00}", FontSize = 12, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Noto Sans JP"), Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
         }
-        ChatMessages.ItemsSource = chatMessageElements.ToArray();
         UpdateChatStatus();
         RefreshWorkspaceExplorer();
         RestoreConsoleVisibility();
@@ -689,7 +681,7 @@ public sealed partial class MainWindow
 
     private void OnChatSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        foreach (var bubble in chatMessageElements.OfType<SquircleBubble>()) bubble.MaxWidth = Math.Max(0, e.NewSize.Width * 0.8);
+        foreach (var bubble in ChatMessages.Children.OfType<SquircleBubble>()) bubble.MaxWidth = Math.Max(0, e.NewSize.Width * 0.8);
     }
 
     private void OnChatViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
