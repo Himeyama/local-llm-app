@@ -11,22 +11,21 @@ internal static class ChatCommandExecution
     public static async Task<string> RuntimeEnvironmentAsync(bool commandsEnabled, CancellationToken ct)
     {
         var checks = await Task.WhenAll(
-            ProbeAsync("python", new[] { "--version" }, ct),
-            ProbeAsync("node", new[] { "--version" }, ct),
-            ProbeAsync(ProcessRunner.PowerShell, new[] { "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()" }, ct));
+            ProbeAsync("python --version", ct),
+            ProbeAsync("node --version", ct),
+            ProbeAsync("$PSVersionTable.PSVersion.ToString()", ct),
+            ProbeAsync("uv --version", ct));
         return "Runtime availability (checked at request time; unavailable means the version check failed): " +
-            $"Python: {checks[0]}; Node.js: {checks[1]}; Windows PowerShell: {checks[2]}. " +
+            $"Python: {checks[0]}; Node.js: {checks[1]}; Windows PowerShell: {checks[2]}; uv: {checks[3]}. " +
             (commandsEnabled
                 ? "execute_command runs PowerShell and can invoke available Python or Node.js. When file changes are requested, use edit_file, write_file, or suitable scripts via execute_command. Commands do not receive the file tools' automatic backups or restrictions."
                 : "execute_command is disabled; do not assume these runtimes can be invoked through tools.");
     }
 
-    private static async Task<string> ProbeAsync(string executable, string[] arguments, CancellationToken ct)
+    private static async Task<string> ProbeAsync(string command, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var info = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        var info = LocalCommand(command);
         try
         {
             using var process = new Process { StartInfo = info };
@@ -159,14 +158,8 @@ exit 0
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(command) || command.Length > 8000) throw new ArgumentException("command は 1～8,000 文字で指定してください。");
         if (timeoutSeconds is < 1 or > 1800) throw new ArgumentException("timeout_seconds は 1～1,800 秒で指定してください。");
-        var script = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; " +
-            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; " +
-            "$global:LASTEXITCODE = 0; try { & {\n" + command + "\n}; exit $LASTEXITCODE } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }";
-        var info = new ProcessStartInfo(ProcessRunner.PowerShell) { WorkingDirectory = directory, UseShellExecute = false,
-            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
-        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-InputFormat", "Text", "-OutputFormat", "Text", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) })
-            info.ArgumentList.Add(arg);
+        var info = LocalCommand(command);
+        info.WorkingDirectory = directory;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         using var process = new Process { StartInfo = info };
@@ -195,6 +188,20 @@ exit 0
                 WriteIndented = true,
                 Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
             });
+    }
+
+    private static ProcessStartInfo LocalCommand(string command)
+    {
+        var script = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; " +
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; " +
+            "$global:LASTEXITCODE = 0; try { & {\n" + command + "\n}; exit $LASTEXITCODE } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }";
+        var info = new ProcessStartInfo(ProcessRunner.PowerShell) { UseShellExecute = false,
+            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        info.Environment["Path"] = ProcessRunner.LocalPath(Environment.GetEnvironmentVariable("Path"));
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-InputFormat", "Text", "-OutputFormat", "Text", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) })
+            info.ArgumentList.Add(arg);
+        return info;
     }
 
     private static async Task<(string Text, bool Truncated)> CaptureAsync(StreamReader reader, CancellationToken ct)

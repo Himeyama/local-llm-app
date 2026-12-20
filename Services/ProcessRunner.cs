@@ -69,6 +69,14 @@ public sealed class ProcessRunner : IDisposable
                 try { Stop(name); } catch (Exception e) { Log?.Invoke($"[{name}] 停止失敗: {e.Message}"); }
     }
     public static string PowerShell => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+    internal static string LocalPath(string? inheritedPath) => string.Join(";", new[]
+    {
+        inheritedPath,
+        Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine),
+        Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User)
+    }.SelectMany(path => (path ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        .Distinct(StringComparer.OrdinalIgnoreCase));
+
     public static string[] ScriptArguments(string script, IReadOnlyDictionary<string, string?> args)
         => new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ScriptCommand(script, args) };
 

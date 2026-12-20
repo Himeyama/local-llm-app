@@ -96,14 +96,7 @@ internal sealed class PowerShellConsole : IDisposable
             variables.Add((string)entry.Key, (string)entry.Value!);
 
         variables.TryGetValue("Path", out var inheritedPath);
-        string[] paths = [
-            inheritedPath ?? "",
-            Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine) ?? "",
-            Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? ""
-        ];
-        variables["Path"] = string.Join(";", paths
-            .SelectMany(path => path.Split(';', StringSplitOptions.RemoveEmptyEntries))
-            .Distinct(StringComparer.OrdinalIgnoreCase));
+        variables["Path"] = ProcessRunner.LocalPath(inheritedPath);
 
         // StringToHGlobalUni adds the final null required by the Windows environment block.
         var block = new StringBuilder();
