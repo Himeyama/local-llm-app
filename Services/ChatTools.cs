@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace LocalLlm.Gui.Services;
 
-public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites, string? backupDirectory = null, bool allowCommands = false, Func<JsonObject, CancellationToken, Task<string>>? browserTool = null, string? containerExecutable = null, string? containerId = null)
+public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites, string? backupDirectory = null, bool allowCommands = false, Func<JsonObject, CancellationToken, Task<string>>? browserTool = null, string? containerExecutable = null, string? containerId = null, Func<ChatQuestion, CancellationToken, Task<ChatQuestionAnswer?>>? askUser = null)
 {
     private bool IsContainer => containerExecutable != null && containerId != null;
     public string WorkspaceDescription => IsContainer ? "/workspace" : workspace;
@@ -26,6 +26,17 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
             tools.Add(new JsonObject { ["type"] = "function", ["function"] = new JsonObject {
                 ["name"] = name, ["description"] = description,
                 ["parameters"] = new JsonObject { ["type"] = "object", ["properties"] = properties, ["required"] = required, ["additionalProperties"] = false } } });
+        }
+        if (askUser != null)
+        {
+            Add(ChatQuestion.ToolName, "Ask the user one question when a decision or clarification is needed to proceed. Waits for their answer. Offer 2 to 6 distinct choices and call this tool on its own. The app adds an Other free-text choice automatically. If the user skips, do not assume their consent.",
+                ("question", "The question to show, in the user's language"), ("options", "Short, distinct choices in the user's language. Omit Other."));
+            tools.Last()!["function"]!["parameters"]!["properties"]!["options"] = new JsonObject
+            {
+                ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" },
+                ["minItems"] = ChatQuestion.MinOptions, ["maxItems"] = ChatQuestion.MaxOptions,
+                ["description"] = "Short, distinct choices in the user's language. Omit Other."
+            };
         }
         Add("list_directory", "List immediate files and directories without reading their contents. Use path '.' for the workspace root. Returns name, workspace-relative path and type, sorted by name. Protected folders and links are excluded. Returns up to 200 entries; if next_offset is not null, use it as offset to retrieve the next page. Prefer this tool to search_files when inspecting a directory's structure.", ("path", "Workspace-relative or absolute directory path within the workspace, or '.' for the root"));
         tools.Last()!["function"]!["parameters"]!["properties"]!["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["description"] = "Optional zero-based pagination offset; defaults to 0" };
@@ -204,6 +215,13 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
                     ? await ChatCommandExecution.RunContainerAsync(new ContainerRuntime(containerExecutable!), containerId!, Get("command"), workspace, directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct)
                     : await ChatCommandExecution.RunAsync(Get("command"), directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct);
             case "list_directory": return ListDirectory(Get("path"), args["offset"]?.GetValue<int>() ?? 0, ct);
+            case ChatQuestion.ToolName when askUser != null:
+                var question = ChatQuestion.Parse(args);
+                var answer = await askUser(question, ct);
+                ct.ThrowIfCancellationRequested();
+                return answer == null
+                    ? "{\"status\":\"skipped\"}"
+                    : new JsonObject { ["status"] = "answered", ["answer"] = answer.Text, ["is_other"] = answer.IsOther }.ToJsonString();
             case "search_files": return await Search(Get("query"), ct);
             case "read_file": return await ReadFile(ResolvePath(Get("path")), args["read_all"]?.GetValue<bool>() ?? false, ct);
             case "write_file": return await Write(ResolvePath(Get("path")), Get("content"), ct);

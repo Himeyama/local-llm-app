@@ -546,6 +546,7 @@ public sealed partial class MainWindow
                     "web_search" => ("検索", "\uE721"),
                     "web_read" => ("ウェブ参照", "\uE774"),
                     "browser" => ("ブラウザ", "\uE774"),
+                    ChatQuestion.ToolName => ("ユーザーへの質問", "\uE897"),
                     _ => ("ツール: " + toolName, "\uE756")
                 };
                 var detailKey = currentChat.Id + ":tool:" + messageIndex;
@@ -1096,7 +1097,8 @@ public sealed partial class MainWindow
                 if (settings.ChatProvider != "gemini" && !localVisionEnabled && args["action"]?.GetValue<string>() == "screenshot")
                     throw new InvalidOperationException("画像入力が無効のため、スクリーンショットをモデルに送信できません。");
                 return await FileEditor.ExecuteBrowserAsync(args, ct);
-            }, containerExecutable: containerRuntime?.Executable, containerId: chatWorkspace?.IsContainer == true ? chatWorkspace.ContainerId : null);
+            }, containerExecutable: containerRuntime?.Executable, containerId: chatWorkspace?.IsContainer == true ? chatWorkspace.ContainerId : null,
+                askUser: RequestChatInputAsync);
             var reasoningEffort = EffectiveChatReasoningEffort;
             // Generation owns a separate transcript; the UI receives stable snapshots.
             generationSession = new ChatSession { Id = session.Id, Title = session.Title, Workspace = session.Workspace, WorkspaceId = session.WorkspaceId,

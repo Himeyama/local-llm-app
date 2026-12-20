@@ -185,7 +185,7 @@
             </Border>
             <local:HorizontalResizeHandle x:Name="EditorResizeHandle" Grid.Column="1" Grid.RowSpan="2" Visibility="Collapsed" HandleTemplate="{StaticResource HorizontalResizeTemplate}" DragStarted="OnEditorResizeStarted" DragDelta="OnEditorResizeDelta" KeyDown="OnEditorResizeKeyDown" AutomationProperties.Name="エディタとチャットの幅を調整" ToolTipService.ToolTip="ドラッグして左右の幅を調整"/>
             <Grid x:Name="ConversationPane" Grid.Column="2">
-            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="OnChatSizeChanged" ViewChanged="OnChatViewChanged"><StackPanel x:Name="ChatMessages" Margin="0,12,12,16" Spacing="18"/></ScrollViewer>
             <Grid x:Name="ChatMapHost" Visibility="Collapsed"/>
             <Grid x:Name="ChatActivityPanel" Grid.Row="1" HorizontalAlignment="Left" Visibility="Collapsed" Opacity="0.6" ColumnSpacing="6" SizeChanged="OnConsoleLayoutChanged">
@@ -198,7 +198,8 @@
             <ScrollViewer x:Name="PendingChatScroll" Grid.Row="2" MaxHeight="96" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="OnConsoleLayoutChanged">
               <StackPanel x:Name="PendingChatMessages" Spacing="4" Opacity="0.65"/>
             </ScrollViewer>
-            <Grid x:Name="ChatComposer" Grid.Row="3" Margin="0,8,0,0" SizeChanged="OnConsoleLayoutChanged">
+            <ContentControl x:Name="ChatQuestionHost" Grid.Row="3" HorizontalContentAlignment="Stretch" Visibility="Collapsed" SizeChanged="OnConsoleLayoutChanged"/>
+            <Grid x:Name="ChatComposer" Grid.Row="4" Margin="0,8,0,0" SizeChanged="OnConsoleLayoutChanged">
               <local:SquircleSurface x:Name="ChatComposerOutline" Fill="{ThemeResource TextControlBorderBrush}" CornerRadius="24" IsHitTestVisible="False"/>
               <local:SquircleSurface Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" CornerRadius="23" Margin="1" IsHitTestVisible="False"/>
               <local:SquircleSurface Fill="{ThemeResource TextControlBackground}" CornerRadius="23" Margin="1" IsHitTestVisible="False"/>

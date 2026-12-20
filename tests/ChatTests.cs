@@ -75,6 +75,51 @@ Assert(!ChatRepetitionGuard.TrimRepeatedTail(new StringBuilder(string.Join("\n",
 Assert(ChatContextUsage.Maximum(Args("{\"default_generation_settings\":{\"n_ctx\":32768},\"total_slots\":4}")) == 32768, "Maximum must use per-slot server context");
 Assert(ChatContextUsage.Maximum(Args("{\"default_generation_settings\":{\"n_ctx\":0}}")) == null, "Invalid maximum context accepted");
 Assert(ChatContextUsage.Maximum(Args("{}")) == null, "Unavailable maximum must remain unknown");
+var questionArgs = Args("""{"question":"どちらにしますか？","options":["赤","青"]}""");
+foreach (bool gemini in new[] { false, true })
+{
+    var handler = new MockHandler();
+    if (gemini)
+    {
+        handler.Responses.Enqueue("data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"request_user_input\",\"args\":" + questionArgs.ToJsonString() + "}}]},\"finishReason\":\"STOP\"}]}\n\n");
+        handler.Responses.Enqueue("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"続けます。\"}]},\"finishReason\":\"STOP\"}]}\n\n");
+    }
+    else
+    {
+        handler.Responses.Enqueue(Call(0, "ask", ChatQuestion.ToolName, questionArgs.ToJsonString()) + Chunk(new(), "tool_calls") + "data: [DONE]\n\n");
+        handler.Responses.Enqueue(Chunk(new() { ["content"] = "続けます。" }, "stop") + "data: [DONE]\n\n");
+    }
+
+    var shown = new TaskCompletionSource<ChatQuestion>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var reply = new TaskCompletionSource<ChatQuestionAnswer?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    using var http = new HttpClient(handler);
+    var session = new ChatSession { Messages = new() { new() { ["role"] = "user", ["content"] = "色を決めてから進めてください。" } } };
+    var tools = new ChatTools("", false, false, askUser: (question, ct) =>
+    {
+        shown.SetResult(question);
+        return reply.Task.WaitAsync(ct);
+    });
+    var generation = gemini
+        ? new GeminiChatClient(http, "http://localhost/gemini").GenerateAsync(session, tools, new SilentProgress(), () => { }, timeout.Token)
+        : new ChatClient(http).GenerateAsync(session, tools, new SilentProgress(), () => { }, timeout.Token);
+    var question = await shown.Task.WaitAsync(timeout.Token);
+    Assert(question.Text == "どちらにしますか？" && question.Options.SequenceEqual(new[] { "赤", "青" }), "The model question and choices must reach the UI");
+    Assert(handler.Requests.Count == 1 && !generation.IsCompleted, "Generation must wait for the user's answer");
+    var answer = gemini ? new ChatQuestionAnswer("緑\n明るめ", true) : new ChatQuestionAnswer("青", false);
+    reply.SetResult(answer);
+    await generation.WaitAsync(timeout.Token);
+    var response = gemini
+        ? handler.Requests[1]["contents"]!.AsArray().Last()!["parts"]![0]!["functionResponse"]!["response"]!["result"]!.GetValue<string>()
+        : handler.Requests[1]["messages"]!.AsArray().Last()!["content"]!.GetValue<string>();
+    var result = Args(response);
+    Assert(result["answer"]!.GetValue<string>() == answer.Text && result["is_other"]!.GetValue<bool>() == answer.IsOther && session.Messages[^2]["content"]!.GetValue<string>() == response,
+        "The selected choice or free-text answer must reach the model and be saved in the transcript");
+}
+var skipQuestions = new ChatTools("", false, false, askUser: (question, ct) => Task.FromResult<ChatQuestionAnswer?>(null));
+Assert(Args(await skipQuestions.ExecuteAsync(ChatQuestion.ToolName, questionArgs, default))["status"]!.GetValue<string>() == "skipped", "Skipping must return a tool result without an answer");
+await Reject(() => skipQuestions.ExecuteAsync(ChatQuestion.ToolName, Args("""{"question":"どちら？","options":["青","青"]}"""), default), "Duplicate choices must not open the question UI");
+Console.WriteLine("Interactive question tests passed for OpenAI-compatible chat and Gemini.");
 Assert(ChatContextUsage.Total(Args("{\"prompt_tokens\":90,\"completion_tokens\":10}")) == 100, "Split token usage not summed");
 Assert(ChatContextUsage.Total(Args("{\"total_tokens\":-1}")) == null, "Negative token usage accepted");
 Assert(ChatContextUsage.Total(Args("{\"prompt_tokens\":2147483647,\"completion_tokens\":1}")) == null, "Overflow token usage accepted");

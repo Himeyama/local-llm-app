@@ -24,6 +24,22 @@ public static class ChatToolDisplay
     {
         string? Arg(string key) => args?[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
         bool failed = result.StartsWith("ツール失敗:", StringComparison.Ordinal) || result.StartsWith("ツールは中断", StringComparison.Ordinal);
+        if (name == ChatQuestion.ToolName)
+        {
+            var sections = new List<Section>();
+            if (Arg("question") is { } question) sections.Add(new("質問", question));
+            try
+            {
+                if (!failed && JsonNode.Parse(result) is JsonObject reply)
+                {
+                    var answer = reply["status"]?.ToString() == "skipped" ? "スキップしました。" : reply["answer"]?.ToString();
+                    if (answer != null) { sections.Add(new("回答", answer)); return sections; }
+                }
+            }
+            catch (System.Text.Json.JsonException) { }
+            sections.Add(new("結果", result));
+            return sections;
+        }
         if (name == "execute_command")
         {
             List<Section> sections = [];
@@ -104,6 +120,7 @@ public static class ChatToolDisplay
 
     public static string Activity(string name, JsonObject arguments)
     {
+        if (name == ChatQuestion.ToolName) return "質問への回答を待っています…";
         string? Value(string key) => arguments[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
         var target = name switch
         {
