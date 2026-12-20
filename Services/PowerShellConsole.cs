@@ -52,8 +52,16 @@ internal sealed class PowerShellConsole : IDisposable
             string program = executable ?? ProcessRunner.PowerShell;
             IReadOnlyList<string> commandArguments = arguments ?? ["-NoLogo", "-NoProfile"];
             string commandLine = string.Join(" ", new[] { program }.Concat(commandArguments).Select(QuoteArgument));
-            Check(CreateProcess(program, new StringBuilder(commandLine),
-                IntPtr.Zero, IntPtr.Zero, false, 0x00080004, IntPtr.Zero, Directory, ref startup, out var created));
+            IntPtr environment = executable == null ? CreateLocalEnvironment() : IntPtr.Zero;
+            ProcessInfo created;
+            try {
+                const uint createUnicodeEnvironment = 0x00000400;
+                Check(CreateProcess(program, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false,
+                    0x00080004 | createUnicodeEnvironment, environment, Directory, ref startup, out created));
+            }
+            finally {
+                Marshal.FreeHGlobal(environment);
+            }
             child = new SafeFileHandle(created.Process, true);
             using (var thread = new SafeFileHandle(created.Thread, true)) {
                 Check(AssignProcessToJobObject(childJob, child));
@@ -79,6 +87,29 @@ internal sealed class PowerShellConsole : IDisposable
             if (attributesInitialized) DeleteProcThreadAttributeList(attributes);
             if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes);
         }
+    }
+
+    private static IntPtr CreateLocalEnvironment()
+    {
+        var variables = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            variables.Add((string)entry.Key, (string)entry.Value!);
+
+        variables.TryGetValue("Path", out var inheritedPath);
+        string[] paths = [
+            inheritedPath ?? "",
+            Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine) ?? "",
+            Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? ""
+        ];
+        variables["Path"] = string.Join(";", paths
+            .SelectMany(path => path.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            .Distinct(StringComparer.OrdinalIgnoreCase));
+
+        // StringToHGlobalUni adds the final null required by the Windows environment block.
+        var block = new StringBuilder();
+        foreach (var (name, value) in variables)
+            block.Append(name).Append('=').Append(value).Append('\0');
+        return Marshal.StringToHGlobalUni(block.ToString());
     }
 
     // CommandLineToArgvW escaping, including trailing backslashes before a quote.

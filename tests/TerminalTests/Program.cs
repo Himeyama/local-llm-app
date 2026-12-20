@@ -9,15 +9,30 @@ var decoder = Encoding.UTF8.GetDecoder();
 PowerShellConsole? shell = null;
 var workspace = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "workspace"));
 Directory.CreateDirectory(workspace);
-shell = new PowerShellConsole(workspace, 100, 24, async bytes => {
-    var chars = new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];
-    var count = decoder.GetChars(bytes, chars, false);
-    var text = new string(chars, 0, count);
-    lock (gate) captured.Append(text);
-    if (text.Contains("\x1b[6n") && shell != null) await shell.SendAsync("\x1b[1;1R");
-});
+var originalPath = Environment.GetEnvironmentVariable("Path");
+try {
+    // Simulate a GUI process started with a stale PATH.
+    Environment.SetEnvironmentVariable("Path", workspace);
+    shell = new PowerShellConsole(workspace, 100, 24, async bytes => {
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];
+        var count = decoder.GetChars(bytes, chars, false);
+        var text = new string(chars, 0, count);
+        lock (gate) captured.Append(text);
+        if (text.Contains("\x1b[6n") && shell != null) await shell.SendAsync("\x1b[1;1R");
+    });
+}
+finally {
+    Environment.SetEnvironmentVariable("Path", originalPath);
+}
 try {
     await WaitFor("PS ", TimeSpan.FromSeconds(120));
+    await shell.SendAsync("$paths = $env:Path -split ';'; if ($paths[0] -eq $PWD.Path) { 'INHERITED_' + 'PATH_OK' }\r");
+    await WaitFor("INHERITED_PATH_OK");
+    foreach (var scope in new[] { EnvironmentVariableTarget.Machine, EnvironmentVariableTarget.User }) {
+        await shell.SendAsync($"$registered = [Environment]::GetEnvironmentVariable('Path', '{scope}') -split ';'\r");
+        await shell.SendAsync($"if (!($registered | Where-Object {{ $_ -and $_ -notin $paths }})) {{ '{scope}_' + 'PATH_OK' }}\r");
+        await WaitFor(scope + "_PATH_OK");
+    }
     await shell.SendAsync("$terminalValue = 21; Write-Output ('CWD_' + (Get-Location).Path)\r");
     await WaitFor("CWD_" + workspace);
     await shell.SendAsync("Write-Output ('STATE_' + ($terminalValue * 2)); Write-Output ('日本語' + '確認')\r");
@@ -40,7 +55,7 @@ try {
     shell.Exited += code => exited.TrySetResult(code);
     await shell.SendAsync("exit 0\r");
     if (await exited.Task.WaitAsync(TimeSpan.FromSeconds(15)) != 0) throw new Exception("Unexpected exit code");
-    Console.WriteLine("PASS: ConPTY workspace, persistent state, UTF-8, resize, Read-Host, Ctrl+C, exit");
+    Console.WriteLine("PASS: ConPTY PATH, workspace, persistent state, UTF-8, resize, Read-Host, Ctrl+C, exit");
 }
 finally { shell.Dispose(); }
 
