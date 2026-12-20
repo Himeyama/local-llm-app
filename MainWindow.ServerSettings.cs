@@ -43,9 +43,21 @@ public sealed partial class MainWindow
             new ToggleSwitch { IsOn = profile.CachePrompt });
         ToggleSwitch jinja = SettingCard("Jinja テンプレート", "モデルのチャットテンプレートを使います。",
             new ToggleSwitch { IsOn = profile.UseJinja });
-        Button reset = SettingCard("推奨値", "変更は保存または起動すると適用されます。", new Button { Content = "推奨値に戻す" });
+        Button reset = SettingCard("推奨値", "変更は自動保存され、次回起動時に反映されます。", new Button { Content = "推奨値に戻す" });
+        bool resetting = false;
+        void Changed()
+        {
+            if (!resetting) SaveServerChanges();
+        }
+        foreach (var number in new[] { nativeContext, context, slots, threads, batch, microBatch, mtp })
+            number.ValueChanged += (_, _) => Changed();
+        foreach (var option in new[] { flash, keyCache, valueCache })
+            option.SelectionChanged += (_, _) => { if (option.SelectedIndex >= 0) Changed(); };
+        cache.Toggled += (_, _) => Changed();
+        jinja.Toggled += (_, _) => Changed();
         reset.Click += (_, _) =>
         {
+            resetting = true;
             LlamaCppSettings defaults = new();
             context.Value = defaults.ContextSize;
             slots.Value = defaults.ParallelSlots;
@@ -57,6 +69,8 @@ public sealed partial class MainWindow
             valueCache.SelectedItem = defaults.ValueCacheType;
             cache.IsOn = defaults.CachePrompt;
             jinja.IsOn = defaults.UseJinja;
+            resetting = false;
+            Changed();
         };
 
         void UpdateGroups()

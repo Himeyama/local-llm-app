@@ -131,6 +131,37 @@ public sealed partial class WorkspaceExplorerView
         return Task.CompletedTask;
     }
 
+    private static string? FindExecutable(string name, params string[] locations)
+    {
+        foreach (var root in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine }) {
+            using var key = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\" + name);
+            if (key?.GetValue(null) is string registered && File.Exists(registered)) return registered;
+        }
+        var paths = new[] { Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine) };
+        foreach (var candidate in locations.Concat(paths.Where(p => !string.IsNullOrWhiteSpace(p))
+                     .SelectMany(p => p!.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                     .Select(p => Path.Combine(p.Trim().Trim('"'), name)))) {
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private static Task OpenExternalAsync(string executable, WorkspaceEntry entry, bool terminal)
+    {
+        if (entry.IsDirectory ? !Directory.Exists(entry.Path) : !File.Exists(entry.Path))
+            throw new IOException("ファイルまたはフォルダーが見つかりません。");
+        var start = new ProcessStartInfo { FileName = executable, UseShellExecute = false };
+        if (terminal) {
+            start.ArgumentList.Add("-d");
+            start.ArgumentList.Add(entry.IsDirectory ? entry.Path : Path.GetDirectoryName(entry.Path)!);
+        }
+        else start.ArgumentList.Add(entry.Path);
+        Process.Start(start);
+        return Task.CompletedTask;
+    }
+
     private async Task PasteAsync(WorkspaceEntry entry)
     {
         if (!entry.IsDirectory) throw new IOException("貼り付け先のフォルダーを選択してください。");
@@ -175,6 +206,13 @@ public sealed partial class WorkspaceExplorerView
         catch (Exception) { canPaste = false; }
         var menu = new MenuFlyout();
         AddMenu(menu, entry.IsDirectory ? "エクスプローラーで表示" : "場所を開く", "\uE8B7", () => ShowInExplorerAsync(entry));
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var code = FindExecutable("Code.exe", Path.Combine(localAppData, "Programs", "Microsoft VS Code", "Code.exe"),
+            Path.Combine(programFiles, "Microsoft VS Code", "Code.exe"));
+        var terminal = FindExecutable("wt.exe", Path.Combine(localAppData, "Microsoft", "WindowsApps", "wt.exe"));
+        if (code != null) AddMenu(menu, "Visual Studio Code で開く", "\uE943", () => OpenExternalAsync(code, entry, false));
+        if (terminal != null) AddMenu(menu, "Windows ターミナルで開く", "\uE756", () => OpenExternalAsync(terminal, entry, true));
         menu.Items.Add(new MenuFlyoutSeparator());
         if (!entry.IsDirectory && BrowserFiles.IsHtml(entry.Path)) {
             AddMenu(menu, "編集", "\uE70F", () => { FileEditRequested?.Invoke(entry.Path); return Task.CompletedTask; });

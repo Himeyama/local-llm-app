@@ -155,9 +155,25 @@ public sealed partial class WorkspaceExplorerView : Grid
         return null;
     }
 
-    private void UpdateSelectionVisual(Grid grid) => grid.Background =
-        grid.Tag is WorkspaceEntry entry && selectedPaths.Contains(entry.Path)
-            ? new SolidColorBrush(Windows.UI.Color.FromArgb(80, 0, 120, 215)) : null;
+    private void UpdateSelectionVisual(Grid grid)
+    {
+        for (DependencyObject? parent = grid; parent != null; parent = VisualTreeHelper.GetParent(parent)) {
+            if (parent is not TreeViewItem item) continue;
+            if (FindSelectionIndicator(item) is { } indicator)
+                indicator.Opacity = grid.Tag is WorkspaceEntry entry && selectedPaths.Contains(entry.Path) ? 1 : 0;
+            break;
+        }
+    }
+
+    private static Microsoft.UI.Xaml.Shapes.Rectangle? FindSelectionIndicator(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++) {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is Microsoft.UI.Xaml.Shapes.Rectangle { Name: "SelectionIndicator" } indicator) return indicator;
+            if (FindSelectionIndicator(child) is { } found) return found;
+        }
+        return null;
+    }
 
     static readonly CompactIndentationConverter compactIndentation = new();
 

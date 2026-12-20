@@ -23,8 +23,10 @@ public sealed partial class MainWindow : Window
     private string page = "chat";
     private bool historyExpanded = true;
     private Action? saveServerSettings;
-    private TextBox[] serverLaunchInputs = Array.Empty<TextBox>();
-    private Button[] serverPickButtons = Array.Empty<Button>();
+    private string activeSystemPrompt = "";
+    private string activeServerExe = "";
+
+    private void SaveServerChanges() => Execute(() => saveServerSettings?.Invoke());
     private bool localVisionEnabled;
     private Button[] cliButtons = Array.Empty<Button>();
     private bool activeServerLanAccess, codexLanStartAttempted, codexLanReady;
@@ -45,6 +47,8 @@ public sealed partial class MainWindow : Window
         ResizeInitialWindow();
         try { settings = Settings.Load(); } catch (Exception e) { ShowError("設定ファイルを読み込めません: " + e.Message); }
         ApplyAppearance();
+        activeSystemPrompt = settings.CustomSystemPrompt;
+        activeServerExe = settings.ServerExe;
         activeServerLanAccess = settings.ServerLanAccess;
         ApplyAppScale();
         runner.Log += message => DispatcherQueue.TryEnqueue(() => {
@@ -322,8 +326,6 @@ public sealed partial class MainWindow : Window
         InvestigationPanel.Visibility = page == "investigation" ? Visibility.Visible : Visibility.Collapsed;
         saveServerSettings = null;
         ServerCommandBar.Visibility = page == "server" ? Visibility.Visible : Visibility.Collapsed;
-        serverLaunchInputs = Array.Empty<TextBox>();
-        serverPickButtons = Array.Empty<Button>();
         cliButtons = Array.Empty<Button>();
         codexLanStatus = null; codexLanAddress = null; copyCodexLanCommand = null; retryCodexLanProxy = null;
         Form.Children.Clear();
@@ -373,6 +375,21 @@ public sealed partial class MainWindow : Window
                     foreach (var (notice, timer) in notificationTimers) { timer.Stop(); if (dismissErrors.IsOn && !hoveredNotifications.Contains(notice)) timer.Start(); }
                 });
                 BeginSettingGroup();
+                var prompt = SettingCard("カスタムシステムプロンプト", "内蔵チャットの既定の指示に追加します。自動保存され、ローカルサーバー稼働中の変更は次回起動時に反映されます。",
+                    Input("カスタムシステムプロンプト", settings.CustomSystemPrompt, true));
+                prompt.MinHeight = 100;
+                prompt.MaxHeight = 260;
+                prompt.PlaceholderText = "例：回答の最初に結論を書いてください。";
+                prompt.TextChanged += (_, _) => Execute(() => {
+                    settings.CustomSystemPrompt = prompt.Text;
+                    settings.Save();
+                });
+                var outputCompression = SettingCard("コマンド出力の圧縮", "内蔵チャットで対応するビルド出力の定型行を省きます。変更は自動保存され、次のチャット送信から反映されます。", new ToggleSwitch { IsOn = settings.ChatOutputCompressionEnabled });
+                outputCompression.Toggled += (_, _) => Execute(() => {
+                    settings.ChatOutputCompressionEnabled = outputCompression.IsOn;
+                    settings.Save();
+                });
+                BeginSettingGroup();
                 var lanAccess = SettingCard("LAN に公開", "LAN 内で llama-server と Codex を利用できます。変更は自動保存され、次回起動時に反映されます。",
                     new ToggleSwitch { IsOn = settings.ServerLanAccess });
                 lanAccess.Toggled += (_, _) => Execute(() => {
@@ -382,13 +399,14 @@ public sealed partial class MainWindow : Window
                 });
                 BeginSettingGroup();
                 var model = Input("モデルの絶対パス", AssetPath(settings.ModelPath, Settings.DefaultModelPath));
-                SettingCard("モデル", "GGUF モデルを選択してください。", FilePathEditor(model, "モデルを選択"));
+                SettingCard("モデル", "サーバー設定は自動保存され、次回起動時に反映されます。GGUF モデルを選択してください。", FilePathEditor(model, "モデルを選択"));
                 var mmproj = Input("対応する mmproj の絶対パス", AssetPath(settings.MmprojPath, Settings.DefaultMmprojPath));
-                SettingCard("画像入力用 mmproj", "省略すると画像入力は無効です。標準の Rust 基盤はテキスト専用です。", FilePathEditor(mmproj, "mmproj を選択"));
+                SettingCard("画像入力用 mmproj", "省略すると画像入力は無効です。", FilePathEditor(mmproj, "mmproj を選択"));
                 var exe = Input("推論サーバーの絶対パス", AssetPath(settings.ServerExe, Settings.DefaultServerExe));
                 SettingCard("推論サーバー", "標準は同梱の Rust / ROCm 基盤です。互換サーバーの実行ファイルも指定できます。", FilePathEditor(exe, "推論サーバーを選択", ".exe"));
                 Action saveRuntimeOptions = BuildServerRuntimeSettings(exe);
-                serverLaunchInputs = new[] { model, mmproj, exe };
+                foreach (var path in new[] { model, mmproj, exe })
+                    path.TextChanged += (_, _) => SaveServerChanges();
                 saveServerSettings = () => {
                     var modelPath = AssetPath(model.Text, Settings.DefaultModelPath);
                     var mmprojPath = AssetPath(mmproj.Text, Settings.DefaultMmprojPath);
@@ -396,7 +414,6 @@ public sealed partial class MainWindow : Window
                     saveRuntimeOptions();
                     settings.ModelPath = modelPath; settings.MmprojPath = mmprojPath; settings.ServerExe = serverExe;
                     settings.Save();
-                    model.Text = modelPath; mmproj.Text = mmprojPath; exe.Text = serverExe;
                     UpdateChatStatus();
                 };
                 UpdateServerControls();
@@ -437,7 +454,7 @@ public sealed partial class MainWindow : Window
                 var lanState = new Grid { ColumnSpacing = 12 };
                 lanState.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 lanState.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                retryCodexLanProxy = Button("再試行", () => { codexLanStartAttempted = false; codexLanError = ""; EnsureCodexLanProxy(); UpdateCodexLanControls(); });
+                retryCodexLanProxy = Button("再試行", () => { codexLanStartAttempted = false; codexLanError = ""; _ = RefreshStatusAsync(); UpdateCodexLanControls(); });
                 Form.Children.Remove(retryCodexLanProxy);
                 Grid.SetColumn(retryCodexLanProxy, 1);
                 lanState.Children.Add(codexLanStatus); lanState.Children.Add(retryCodexLanProxy);
@@ -485,7 +502,6 @@ public sealed partial class MainWindow : Window
         var button = new Button { Content = "参照" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
         button.Click += (_, _) => ShowFileBrowser(input.Text, false, false, new[] { extension }, paths => input.Text = paths[0]);
-        serverPickButtons = serverPickButtons.Append(button).ToArray();
         Grid.SetColumn(button, 1); grid.Children.Add(input); grid.Children.Add(button); return grid;
     }
     private async void ShowServerValidationError(string message)
@@ -493,7 +509,6 @@ public sealed partial class MainWindow : Window
         try { await new ContentDialog { XamlRoot = RootLayout.XamlRoot, Title = "サーバーを起動できません", Content = message, CloseButtonText = "閉じる" }.ShowAsync(); }
         catch (Exception ex) { if (!closing) ShowError(ex.Message); }
     }
-    private void OnSaveServerSettings(object sender, RoutedEventArgs e) => Execute(() => saveServerSettings?.Invoke());
     private void OnToggleServer(object sender, RoutedEventArgs e) => Execute(() => {
         if (runner.IsRunning("llama-server")) { StopCodexLanProxy(); runner.Stop("llama-server"); return; }
         if (ServerActive) return;
@@ -523,6 +538,8 @@ public sealed partial class MainWindow : Window
         if (settings.ServerLanAccess) args["LanAccess"] = null;
         else args.Remove("LanAccess");
         StopCodexLanProxy();
+        activeSystemPrompt = settings.CustomSystemPrompt;
+        activeServerExe = exePath;
         activeServerLanAccess = settings.ServerLanAccess;
         serverStatus.Begin(); UpdateStatus();
         try { StartScript("llama-server", "Start-LlamaServer.ps1", args); }
@@ -542,9 +559,6 @@ public sealed partial class MainWindow : Window
             ? "このアプリで起動したサーバーだけ終了できます。" : statusAction);
         ToolTipService.SetToolTip(ServerStartButton, active && !runner.IsRunning("llama-server")
             ? "このアプリで起動したサーバーだけ終了できます。" : null);
-        ToolTipService.SetToolTip(ServerSaveButton, active ? "保存した設定は次回起動時に反映されます。" : "設定を保存します。");
-        foreach (var input in serverLaunchInputs) input.IsEnabled = !active;
-        foreach (var button in serverPickButtons) button.IsEnabled = !active;
     }
     private void UpdateStatus()
     {
@@ -676,8 +690,11 @@ public sealed partial class MainWindow : Window
             serverStatus.SetConnection(server != null, model);
             lanModel = model;
             if (server != null) {
-                EnsureCodexLanProxy();
-                codexLanReady = activeServerLanAccess && runner.IsRunning(CodexLanConnection.ProcessName) && CodexLanConnection.IsReady(await proxyTask);
+                codexLanReady = activeServerLanAccess && CodexLanConnection.IsReady(await proxyTask);
+                if (codexLanReady) {
+                    codexLanError = "";
+                    codexLanStartAttempted = false;
+                } else EnsureCodexLanProxy();
             } else StopCodexLanProxy();
             UpdateStatus();
         } catch (Exception e) { if (!closing) AddLog(e.Message); }

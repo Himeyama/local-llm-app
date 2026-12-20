@@ -8,7 +8,7 @@ public sealed record ChatProgress(string Text, string Activity, int? ContextToke
 
 public sealed class ChatClient(HttpClient client)
 {
-    public async Task GenerateAsync(ChatSession session, ChatTools tools, IProgress<ChatProgress> progress, Action save, CancellationToken ct, string reasoningEffort = "xhigh", bool allowTools = true, bool enableToolCalls = true)
+    public async Task GenerateAsync(ChatSession session, ChatTools tools, IProgress<ChatProgress> progress, Action save, CancellationToken ct, string reasoningEffort = "xhigh", bool allowTools = true, string customSystemPrompt = "", bool enableToolCalls = true)
     {
         if (reasoningEffort is not ("none" or "low" or "medium" or "high" or "xhigh")) throw new ArgumentException("未対応の推論レベルです。");
         bool useTools = allowTools && enableToolCalls;
@@ -43,7 +43,7 @@ public sealed class ChatClient(HttpClient client)
                 measured = estimate;
             }
             var messages = new JsonArray { new JsonObject { ["role"] = "system", ["content"] =
-                ChatEnvironment.DisplayLanguage() + "\n" + runtimeEnvironment + "Complete the task and reply in the user's language. Answer questions directly when context suffices. Keep reasoning proportional to complexity and uncertainty. " +
+                ChatEnvironment.Instructions(customSystemPrompt) + "\n" + runtimeEnvironment + "Complete the task. Answer questions directly when context suffices. Keep reasoning proportional to complexity and uncertainty. " +
                 "Lead with the result. Skip filler, repeated context, and long quotes. Include requested detail, key evidence, and material caveats. " +
                 "Use tools only for missing facts or required actions. Reuse current results and narrow searches and reads. When command output may be long, filter it or select the relevant range in the command to reduce token use. " +
                 "Batch independent calls and wait for prerequisites. After a failure, adjust using the error. " +
@@ -208,7 +208,7 @@ public sealed class ChatClient(HttpClient client)
                 try {
                     var arguments = JsonNode.Parse(call["function"]!["arguments"]!.GetValue<string>())!.AsObject();
                     progress.Report(new("", ChatToolDisplay.Activity(name, arguments), session.ContextTokens, ToolName: name));
-                    result = await tools.ExecuteAsync(name, arguments, ct);
+                    result = name == "subagent" ? await ChatSubagent.RunAsync(arguments, tools, (child, childTools, token) => GenerateAsync(child, childTools, new Progress<ChatProgress>(_ => { }), () => { }, token, reasoningEffort, true, customSystemPrompt), ct) : await tools.ExecuteAsync(name, arguments, ct);
                     if (name == "browser" && arguments["action"]?.GetValue<string>() == "screenshot") {
                         var capture = JsonNode.Parse(result)!;
                         var imageUrl = capture["image_url"]?.GetValue<string>();

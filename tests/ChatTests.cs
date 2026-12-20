@@ -10,6 +10,14 @@ static async Task Reject(Func<Task> action, string message)
     throw new Exception(message);
 }
 static JsonObject Args(string json) => JsonNode.Parse(json)!.AsObject();
+Assert(!new Settings().ChatOutputCompressionEnabled && !Settings.Deserialize("{}").ChatOutputCompressionEnabled, "Compression must default to disabled");
+var buildOutput = new JsonObject { ["command"] = "dotnet build", ["exit_code"] = 0, ["timed_out"] = false, ["stdout_truncated"] = false, ["stderr_truncated"] = false, ["stderr"] = "", ["stdout"] = "Microsoft (R) Build Engine version 17.0\n  Determining projects to restore...\n  All projects are up-to-date for restore.\nProject -> output.dll\nBuild succeeded.\n" };
+var compactedBuild = Args(ChatOutputCompression.CompressCommandResult(buildOutput.ToJsonString()));
+Assert(compactedBuild["stdout"]!.GetValue<string>().Contains("Project -> output.dll") && !compactedBuild["stdout"]!.GetValue<string>().Contains("Determining projects"), "Build output compression should retain results and omit boilerplate");
+buildOutput["exit_code"] = 1;
+Assert(ChatOutputCompression.CompressCommandResult(buildOutput.ToJsonString()) == buildOutput.ToJsonString(), "Failed builds must retain all output");
+buildOutput["exit_code"] = 0; buildOutput["command"] = "dotnet build | findstr output";
+Assert(ChatOutputCompression.CompressCommandResult(buildOutput.ToJsonString()) == buildOutput.ToJsonString(), "Pipelines must retain all output");
 Assert(!ChatToolDisplay.IsToolTurn(Args("{\"role\":\"assistant\",\"content\":\"Trying again\",\"tool_calls\":[{\"id\":\"next\"}]}")), "Assistant explanations must end the tool group even with tool calls");
 Assert(ChatToolDisplay.IsToolTurn(Args("{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"next\"}]}")), "Invisible tool calls must keep consecutive tool results together");
 Assert(!ChatToolDisplay.IsToolTurn(Args("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Next\"}],\"tool_calls\":[{\"id\":\"next\"}]}")), "Assistant content parts must end the tool group");
@@ -46,6 +54,7 @@ Assert(ChatToolDisplay.Sections("list_directory", "ツール失敗: missing", nu
 var originalUiCulture = System.Globalization.CultureInfo.CurrentUICulture;
 try {
     System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("ja-JP");
+    Assert(ChatEnvironment.Instructions("").Contains("最終回答まで日本語"), "Japanese must persist across tool calls");
     Assert(ChatEnvironment.DisplayLanguage().Contains("Japanese") && ChatEnvironment.DisplayLanguage().Contains("ja-JP"), "Japanese OS UI language must be identified");
     System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
     Assert(ChatEnvironment.DisplayLanguage().Contains("English") && ChatEnvironment.DisplayLanguage().Contains("en-US"), "English OS UI language must be identified");
@@ -66,15 +75,6 @@ Assert(displayedResult.Contains(@"C:\\notes\\report.txt"), "Command display must
 Assert(ChatCommandExecution.FormatForDisplay("ツール失敗: invalid") == "ツール失敗: invalid", "Command display must preserve non-JSON errors");
 static string Chunk(JsonObject delta, string? finish = null) => "data: " + new JsonObject { ["choices"] = new JsonArray { new JsonObject { ["delta"] = delta, ["finish_reason"] = finish } } }.ToJsonString() + "\n\n";
 static string Call(int index, string? id, string? name, string fragment) => Chunk(new JsonObject { ["tool_calls"] = new JsonArray { new JsonObject { ["index"] = index, ["id"] = id, ["function"] = new JsonObject { ["name"] = name, ["arguments"] = fragment } } } });
-static string Usage(int prompt, int completion) => "data: " + new JsonObject { ["choices"] = new JsonArray(), ["usage"] = new JsonObject { ["prompt_tokens"] = prompt, ["completion_tokens"] = completion, ["total_tokens"] = prompt + completion, ["prompt_tokens_details"] = new JsonObject { ["cached_tokens"] = prompt / 2 } } }.ToJsonString() + "\n\n";
-var repeatedSentence = "`write_file` は、テキストファイルの作成、または改変を行う機能です。";
-var repetitive = new StringBuilder(string.Join("\n\n", Enumerable.Repeat(repeatedSentence, 4)));
-Assert(ChatRepetitionGuard.TrimRepeatedTail(repetitive) && repetitive.ToString().Trim() == repeatedSentence, "Repeated sentences must be trimmed");
-Assert(!ChatRepetitionGuard.TrimRepeatedTail(new StringBuilder(string.Join("\n", Enumerable.Repeat(repeatedSentence, 3)))), "Three repetitions must not trigger the guard");
-
-Assert(ChatContextUsage.Maximum(Args("{\"default_generation_settings\":{\"n_ctx\":32768},\"total_slots\":4}")) == 32768, "Maximum must use per-slot server context");
-Assert(ChatContextUsage.Maximum(Args("{\"default_generation_settings\":{\"n_ctx\":0}}")) == null, "Invalid maximum context accepted");
-Assert(ChatContextUsage.Maximum(Args("{}")) == null, "Unavailable maximum must remain unknown");
 var questionArgs = Args("""{"question":"どちらにしますか？","options":["赤","青"]}""");
 foreach (bool gemini in new[] { false, true })
 {
@@ -120,6 +120,15 @@ var skipQuestions = new ChatTools("", false, false, askUser: (question, ct) => T
 Assert(Args(await skipQuestions.ExecuteAsync(ChatQuestion.ToolName, questionArgs, default))["status"]!.GetValue<string>() == "skipped", "Skipping must return a tool result without an answer");
 await Reject(() => skipQuestions.ExecuteAsync(ChatQuestion.ToolName, Args("""{"question":"どちら？","options":["青","青"]}"""), default), "Duplicate choices must not open the question UI");
 Console.WriteLine("Interactive question tests passed for OpenAI-compatible chat and Gemini.");
+static string Usage(int prompt, int completion) => "data: " + new JsonObject { ["choices"] = new JsonArray(), ["usage"] = new JsonObject { ["prompt_tokens"] = prompt, ["completion_tokens"] = completion, ["total_tokens"] = prompt + completion, ["prompt_tokens_details"] = new JsonObject { ["cached_tokens"] = prompt / 2 } } }.ToJsonString() + "\n\n";
+var repeatedSentence = "`write_file` は、テキストファイルの作成、または改変を行う機能です。";
+var repetitive = new StringBuilder(string.Join("\n\n", Enumerable.Repeat(repeatedSentence, 4)));
+Assert(ChatRepetitionGuard.TrimRepeatedTail(repetitive) && repetitive.ToString().Trim() == repeatedSentence, "Repeated sentences must be trimmed");
+Assert(!ChatRepetitionGuard.TrimRepeatedTail(new StringBuilder(string.Join("\n", Enumerable.Repeat(repeatedSentence, 3)))), "Three repetitions must not trigger the guard");
+
+Assert(ChatContextUsage.Maximum(Args("{\"default_generation_settings\":{\"n_ctx\":32768},\"total_slots\":4}")) == 32768, "Maximum must use per-slot server context");
+Assert(ChatContextUsage.Maximum(Args("{\"default_generation_settings\":{\"n_ctx\":0}}")) == null, "Invalid maximum context accepted");
+Assert(ChatContextUsage.Maximum(Args("{}")) == null, "Unavailable maximum must remain unknown");
 Assert(ChatContextUsage.Total(Args("{\"prompt_tokens\":90,\"completion_tokens\":10}")) == 100, "Split token usage not summed");
 Assert(ChatContextUsage.Total(Args("{\"total_tokens\":-1}")) == null, "Negative token usage accepted");
 Assert(ChatContextUsage.Total(Args("{\"prompt_tokens\":2147483647,\"completion_tokens\":1}")) == null, "Overflow token usage accepted");
@@ -135,10 +144,10 @@ try
     var geminiSession = new ChatSession();
     geminiSession.Messages.Add(new JsonObject { ["role"] = "user", ["content"] = "こんにちは" });
     var geminiProgress = new CapturingProgress();
-    await new GeminiChatClient(new HttpClient(geminiHandler), "http://localhost/custom:stream").GenerateAsync(geminiSession, new ChatTools(root, false, false), geminiProgress, () => { }, default, "medium");
+    await new GeminiChatClient(new HttpClient(geminiHandler), "http://localhost/custom:stream").GenerateAsync(geminiSession, new ChatTools(root, false, false), geminiProgress, () => { }, default, "medium", customSystemPrompt: "custom test");
     Assert(geminiHandler.Path == "/custom:stream" && geminiSession.Messages.Last()["content"]!.GetValue<string>() == "こんにちは世界" && geminiSession.ContextTokens == 7, "Gemini custom URL, SSE chunks or usage failed");
     var geminiSystem = geminiHandler.Request!["systemInstruction"]!["parts"]![0]!["text"]!.GetValue<string>();
-    Assert(geminiSystem.Contains(ChatEnvironment.DisplayLanguage()), "Gemini must receive the OS display language");
+    Assert(geminiSystem.Contains("custom test") && geminiSystem.Contains(ChatEnvironment.DisplayLanguage()), "Gemini must receive the OS display language");
     Assert(geminiSystem.Contains("Python:") && geminiSystem.Contains("Node.js:") && geminiSystem.Contains("Windows PowerShell:") && geminiSystem.Contains("execute_command is disabled"), "Gemini must receive runtime availability and tool state");
     Assert(geminiHandler.ContentLength == geminiHandler.BodyLength && geminiHandler.ContentLength > 0, "Gemini request must include the UTF-8 Content-Length");
     foreach (var (method, header, expected) in new[] { ("none", "Authorization", ""), ("bearer", "Authorization", "Bearer test-key"), ("api-key", "api-key", "test-key"), ("x-api-key", "x-api-key", "test-key") }) {
@@ -171,6 +180,11 @@ try
     Assert(browserCalls == 1, "Disabled browser reached UI");
     await tools.ExecuteAsync("write_file", Args("{\"path\":\"notes/a.txt\",\"content\":\"こんにちは\\nworld\"}"), default);
     Assert(await tools.ExecuteAsync("read_file", Args("{\"path\":\"notes/a.txt\"}"), default) == "こんにちは\nworld", "UTF-8 create/read failed");
+    await File.WriteAllTextAsync(Path.Combine(root, "lines.txt"), string.Join("\r\n", Enumerable.Range(1, 120).Select(i => "line " + i)));
+    var filePage = await tools.ExecuteAsync("read_file", Args("{\"path\":\"lines.txt\",\"start_line\":51,\"max_lines\":3}"), default);
+    Assert(filePage.Contains("line 51\r\nline 52\r\nline 53") && !filePage.Contains("line 54") && filePage.Contains("start_line: 54"), "Line range or continuation incorrect");
+    Assert((await tools.ExecuteAsync("read_file", Args("{\"path\":\"lines.txt\",\"start_line\":121}"), default)).Contains("末尾"), "Out-of-range line must be reported");
+    await Reject(() => tools.ExecuteAsync("read_file", Args("{\"path\":\"lines.txt\",\"max_lines\":501}"), default), "Unbounded page accepted");
     Assert((await tools.ExecuteAsync("search_files", Args("{\"query\":\"world\"}"), default)).Contains("a.txt:2"), "Content search lost line number");
     var edit = await tools.ExecuteAsync("edit_file", Args("{\"path\":\"notes/a.txt\",\"old_text\":\"world\",\"new_text\":\"世界\"}"), default);
     Assert(edit.Contains("変更開始行: 2"), "Edit results must report the actual starting line");
@@ -201,6 +215,16 @@ try
     var readonlyTools = new ChatTools(root, false, false);
     Assert(readonlyTools.Definitions().Any(t => t?["function"]?["name"]?.GetValue<string>() == "list_directory"), "Directory listing must be available with writes and web disabled");
     Directory.CreateDirectory(Path.Combine(root, ".git"));
+    Assert(readonlyTools.Definitions().Any(t => t?["function"]?["name"]?.GetValue<string>() == "subagent"), "Subagent definition missing");
+    string subagentResult = await ChatSubagent.RunAsync(new JsonObject { ["task"] = "Find relevant files" }, readonlyTools, (child, childTools, token) => {
+        Assert(child.Messages.Count == 1 && child.Messages[0]["content"]!.GetValue<string>().Contains("Find relevant files"), "Child task missing");
+        Assert(!childTools.Definitions().Any(t => new[] { "subagent", "write_file", "execute_command", "request_user_input" }.Contains(t?["function"]?["name"]?.GetValue<string>())), "Child permissions or recursion are not restricted");
+        child.Messages.Add(new JsonObject { ["role"] = "tool", ["content"] = "private intermediate" });
+        child.Messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = "concise result" });
+        return Task.CompletedTask;
+    }, default);
+    Assert(subagentResult == "concise result", "Child intermediate output leaked");
+    await Reject(() => ChatSubagent.RunAsync(new JsonObject { ["task"] = "" }, readonlyTools, (_, _, _) => Task.CompletedTask, default), "Empty task accepted");
     var rootListing = JsonNode.Parse(await readonlyTools.ExecuteAsync("list_directory", Args("{\"path\":\".\"}"), default))!;
     var rootEntries = rootListing["entries"]!.AsArray();
     Assert(rootEntries.Any(e => e?["name"]?.GetValue<string>() == "notes" && e["type"]!.GetValue<string>() == "directory"), "Root listing must include immediate directories");

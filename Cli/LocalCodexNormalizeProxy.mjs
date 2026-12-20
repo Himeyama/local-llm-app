@@ -157,6 +157,12 @@ function relay(req, res) {
   });
 }
 
-http.createServer(relay).listen(listenPort, listenHost, () => {
+const proxyServer = http.createServer(relay);
+proxyServer.on('error', error => {
+  if (error.code !== 'EADDRINUSE') throw error;
+  console.error('ポート ' + listenPort + ' は使用中です。使用中のアプリを確認して再試行してください。');
+  process.exitCode = 1;
+});
+proxyServer.listen(listenPort, listenHost, () => {
   console.log(`Local Codex normalization proxy: http://${listenHost}:${listenPort} -> ${upstream}`);
 });

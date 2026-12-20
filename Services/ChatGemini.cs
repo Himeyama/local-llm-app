@@ -6,7 +6,7 @@ namespace LocalLlm.Gui.Services;
 // The configured URL is the complete proxy endpoint, not a Google SDK base URL.
 public sealed class GeminiChatClient(HttpClient client, string url, string authMethod = "none", string apiKey = "")
 {
-    public async Task GenerateAsync(ChatSession session, ChatTools tools, IProgress<ChatProgress> progress, Action save, CancellationToken ct, string reasoningEffort = "xhigh", bool allowTools = true, bool enableToolCalls = true)
+    public async Task GenerateAsync(ChatSession session, ChatTools tools, IProgress<ChatProgress> progress, Action save, CancellationToken ct, string reasoningEffort = "xhigh", bool allowTools = true, string customSystemPrompt = "", bool enableToolCalls = true)
     {
         string thinkingLevel = reasoningEffort switch { "none" => "minimal", "low" => "low", "medium" => "medium", "xhigh" => "high", _ => throw new ArgumentException("未対応の推論レベルです。") };
         bool useTools = allowTools && enableToolCalls;
@@ -40,11 +40,11 @@ public sealed class GeminiChatClient(HttpClient client, string url, string authM
         }
         for (int turn = 0; turn < 32; turn++)
         {
-            JsonObject request = new() { ["contents"] = contents.DeepClone(), ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray { new JsonObject { ["text"] = ChatEnvironment.DisplayLanguage() + "\n" + runtimeEnvironment + "\nReply in the user's language. Use tools when needed; never pretend to access files. When command output may be long, filter it or select the relevant range in the command to reduce token use. Workspace: " + tools.WorkspaceDescription } } }, ["tools"] = new JsonArray { new JsonObject { ["functionDeclarations"] = declarations.DeepClone() } } };
+            JsonObject request = new() { ["contents"] = contents.DeepClone(), ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray { new JsonObject { ["text"] = ChatEnvironment.Instructions(customSystemPrompt) + "\n" + runtimeEnvironment + "\nUse tools when needed; never pretend to access files. When command output may be long, filter it or select the relevant range in the command to reduce token use. Workspace: " + tools.WorkspaceDescription } } }, ["tools"] = new JsonArray { new JsonObject { ["functionDeclarations"] = declarations.DeepClone() } } };
             if (!useTools) request.Remove("tools");
             if (!enableToolCalls)
                 request["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject {
-                    ["text"] = ChatEnvironment.DisplayLanguage() + "\nNo tools are available for this turn. Do not claim to have performed external actions."
+                    ["text"] = ChatEnvironment.Instructions(customSystemPrompt) + "\nNo tools are available for this turn. Do not claim to have performed external actions."
                 }) };
             request["generationConfig"] = new JsonObject { ["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = thinkingLevel, ["includeThoughts"] = true } };
             using HttpRequestMessage httpRequest = new(HttpMethod.Post, url) { Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json") };
@@ -110,7 +110,7 @@ public sealed class GeminiChatClient(HttpClient client, string url, string authM
             foreach (JsonNode? call in calls) {
                 string name = call!["name"]?.GetValue<string>() ?? ""; JsonObject arguments = call["args"] as JsonObject ?? new(); string id = Guid.NewGuid().ToString("N");
                 progress.Report(new(answer.ToString(), ChatToolDisplay.Activity(name, arguments), session.ContextTokens, reasoning.ToString(), name));
-                string result; try { result = await tools.ExecuteAsync(name, arguments, ct); } catch (OperationCanceledException) when (ct.IsCancellationRequested) { result = "ツールは中断されました。"; } catch (Exception ex) { result = "ツール失敗: " + ex.Message; }
+                string result; try { result = name == "subagent" ? await ChatSubagent.RunAsync(arguments, tools, (child, childTools, token) => GenerateAsync(child, childTools, new Progress<ChatProgress>(_ => { }), () => { }, token, reasoningEffort, true, customSystemPrompt), ct) : await tools.ExecuteAsync(name, arguments, ct); } catch (OperationCanceledException) when (ct.IsCancellationRequested) { result = "ツールは中断されました。"; } catch (Exception ex) { result = "ツール失敗: " + ex.Message; }
                 storedCalls.Add(new JsonObject { ["id"] = id, ["type"] = "function", ["function"] = new JsonObject { ["name"] = name, ["arguments"] = arguments.ToJsonString() } });
                 results.Add(new JsonObject { ["functionResponse"] = new JsonObject { ["name"] = name, ["response"] = new JsonObject { ["result"] = result } } });
                 session.Messages.Add(new JsonObject { ["role"] = "tool", ["name"] = name, ["tool_call_id"] = id, ["content"] = result });

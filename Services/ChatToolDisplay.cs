@@ -40,6 +40,7 @@ public static class ChatToolDisplay
             sections.Add(new("結果", result));
             return sections;
         }
+        if (name == "subagent") return new[] { new Section("調査内容", Arg("task") ?? ""), new Section("調査結果", result) };
         if (name == "execute_command")
         {
             List<Section> sections = [];
@@ -120,6 +121,7 @@ public static class ChatToolDisplay
 
     public static string Activity(string name, JsonObject arguments)
     {
+        if (name == "subagent") return "サブエージェントが調査しています…";
         if (name == ChatQuestion.ToolName) return "質問への回答を待っています…";
         string? Value(string key) => arguments[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
         var target = name switch

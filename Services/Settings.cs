@@ -20,6 +20,7 @@ public sealed class Settings
     public LlamaCppSettings LlamaCpp { get; set; } = new();
     public bool ServerLanAccess { get; set; } = false;
     public string CliWorkingDirectory { get; set; } = "";
+    public string CustomSystemPrompt { get; set; } = "";
     public bool ChatWebEnabled { get; set; } = true;
     public string ChatProvider { get; set; } = "local";
     public string GeminiUrl { get; set; } = "http://localhost:8765/ai-foundation/chat-ai/gemini/gemini-3.5-flash:streamGenerateContentSse";
@@ -27,6 +28,7 @@ public sealed class Settings
     public string GeminiApiKey { get; set; } = "";
     public bool ChatWritesEnabled { get; set; } = true;
     public bool ChatCommandsEnabled { get; set; } = true;
+    public bool ChatOutputCompressionEnabled { get; set; } = false;
     public string ChatReasoningEffort { get; set; } = "xhigh";
     public bool ChatShowReasoning { get; set; } = true;
     public bool InvestigationShowReasoning { get; set; } = false;
@@ -44,9 +46,9 @@ public sealed class Settings
     public bool? ConsoleExpanded { get; set; }
     public double ConsoleHeight { get; set; } = 280;
     public double EditorWidthRatio { get; set; } = 0.5;
+    public double RequestLogListWidth { get; set; } = 360;
     public double HistoryPaneWidth { get; set; } = 240;
     public double ExplorerPaneHeight { get; set; } = 240;
-    public double RequestLogListWidth { get; set; } = 360;
     public double GitPaneHeight { get; set; } = 320;
     public bool ExplorerSectionExpanded { get; set; } = true;
     public bool ChatSectionExpanded { get; set; } = true;

@@ -547,6 +547,7 @@ public sealed partial class MainWindow
                     "web_read" => ("ウェブ参照", "\uE774"),
                     "browser" => ("ブラウザ", "\uE774"),
                     ChatQuestion.ToolName => ("ユーザーへの質問", "\uE897"),
+                    "subagent" => ("ツール: サブエージェント", "\uE756"),
                     _ => ("ツール: " + toolName, "\uE756")
                 };
                 var detailKey = currentChat.Id + ":tool:" + messageIndex;
@@ -801,7 +802,7 @@ public sealed partial class MainWindow
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
-    bool UsesLlamaCppForChat => settings.ChatProvider == "local" && !Settings.IsNativeServer(settings.ServerExe);
+    bool UsesLlamaCppForChat => settings.ChatProvider == "local" && !Settings.IsNativeServer(ServerActive ? activeServerExe : settings.ServerExe);
 
     string EffectiveChatReasoningEffort => UsesLlamaCppForChat
         ? settings.LlamaCpp.ChatReasoningOverride ?? LlamaCppSettings.DefaultChatReasoningEffort
@@ -1004,13 +1005,11 @@ public sealed partial class MainWindow
             if (command == "clear") replacement = ChatCommands.Clear(session);
             else
             {
-                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(commandCancellation.Token);
-                cancellation.CancelAfter(TimeSpan.FromMinutes(30));
-                chatCancellation = cancellation;
+                chatCancellation = commandCancellation;
                 UpdateChatControls(); SetChatActivity("会話を圧縮しています…");
-                var progress = new Progress<ChatProgress>(_ => { if (!closing && chatCancellation == cancellation) SetChatActivity("会話を圧縮しています…"); });
-                replacement = await Task.Run(() => ChatCommands.CompressAsync(session, new ChatClient(chatHttp), progress, cancellation.Token, EffectiveChatReasoningEffort));
-                cancellation.Token.ThrowIfCancellationRequested();
+                var progress = new Progress<ChatProgress>(_ => { if (!closing && chatCancellation == commandCancellation) SetChatActivity("会話を圧縮しています…"); });
+                replacement = await Task.Run(() => ChatCommands.CompressAsync(session, new ChatClient(chatHttp), progress, commandCancellation.Token, EffectiveChatReasoningEffort));
+                commandCancellation.Token.ThrowIfCancellationRequested();
             }
             // Save the replacement before changing the visible session.
             chatStore.Save(replacement);
@@ -1025,7 +1024,10 @@ public sealed partial class MainWindow
             SetChatActivity(command == "clear" ? "会話をクリアしました。" : "会話を要約して圧縮しました。");
             completed = true;
         }
-        catch (OperationCanceledException) { if (!closing) SetChatActivity("コマンドを停止しました。元の会話を保持しています。"); }
+        catch (OperationCanceledException) when (commandCancellation.IsCancellationRequested || closing)
+        {
+            if (!closing) SetChatActivity("コマンドを停止しました。元の会話を保持しています。");
+        }
         catch (Exception ex) { if (!closing) { ShowError(ex.Message); SetChatActivity("コマンドを実行できませんでした。元の会話を保持しています。"); } }
         finally
         {
@@ -1073,7 +1075,9 @@ public sealed partial class MainWindow
                 catch { session.Messages.Remove(message); throw; }
                 pending.Dequeue();
             }
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(30)); chatCancellation = cancellation;
+            // A single turn can span multiple model calls and tools, even while making progress.
+            using var cancellation = new CancellationTokenSource();
+            chatCancellation = cancellation;
             streamingProgress = null;
             UpdateChatControls(); RenderConversation(); RefreshSessions();
             followChat = true; ScrollChatToEnd();
@@ -1098,7 +1102,7 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException("画像入力が無効のため、スクリーンショットをモデルに送信できません。");
                 return await FileEditor.ExecuteBrowserAsync(args, ct);
             }, containerExecutable: containerRuntime?.Executable, containerId: chatWorkspace?.IsContainer == true ? chatWorkspace.ContainerId : null,
-                askUser: RequestChatInputAsync);
+                compressOutput: settings.ChatOutputCompressionEnabled, askUser: RequestChatInputAsync);
             var reasoningEffort = EffectiveChatReasoningEffort;
             // Generation owns a separate transcript; the UI receives stable snapshots.
             generationSession = new ChatSession { Id = session.Id, Title = session.Title, Workspace = session.Workspace, WorkspaceId = session.WorkspaceId,
@@ -1112,11 +1116,12 @@ public sealed partial class MainWindow
                 var compactedCount = generationSession.CompactedMessageCount;
                 DispatcherQueue.TryEnqueue(() => { if (!closing && chatCancellation == cancellation) { session.Messages = snapshot; session.Summary = summary; session.CompactedMessageCount = compactedCount; session.ContextTokens = contextTokens; session.UpdatedAt = generationSession.UpdatedAt; streamingProgress = null; RenderConversation(); } });
             };
+            string prompt = settings.ChatProvider == "local" && ServerActive ? activeSystemPrompt : settings.CustomSystemPrompt;
             string provider = settings.ChatProvider, url = settings.GeminiUrl, authMethod = settings.GeminiAuthMethod, apiKey = settings.GeminiApiKey;
             await Task.Run(async () => {
                 async Task Generate(ChatSession target, bool allowTools, IProgress<ChatProgress> output, Action save) {
-                    if (provider == "gemini") await new GeminiChatClient(chatHttp, url, authMethod, apiKey).GenerateAsync(target, tools, output, save, cancellation.Token, reasoningEffort, allowTools, enableToolCalls);
-                    else await new ChatClient(chatHttp).GenerateAsync(target, tools, output, save, cancellation.Token, reasoningEffort, allowTools, enableToolCalls);
+                    if (provider == "gemini") await new GeminiChatClient(chatHttp, url, authMethod, apiKey).GenerateAsync(target, tools, output, save, cancellation.Token, reasoningEffort, allowTools, allowTools ? prompt : "", enableToolCalls);
+                    else await new ChatClient(chatHttp).GenerateAsync(target, tools, output, save, cancellation.Token, reasoningEffort, allowTools, allowTools ? prompt : "", enableToolCalls);
                 }
                 var goal = enableToolCalls ? ChatGoal.FindActive(generationSession) : null;
                 if (goal == null) await Generate(generationSession, true, progress, saveGeneration);
@@ -1131,7 +1136,7 @@ public sealed partial class MainWindow
             SetChatActivity("");
             return true;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (closing || chatCancellation?.IsCancellationRequested == true)
         {
             if (interruptChatTurn && !closing && !handlingChatCommand && generationSession != null)
             {

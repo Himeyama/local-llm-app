@@ -112,7 +112,7 @@
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <CommandBar x:Name="ServerCommandBar" Visibility="Collapsed" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True" Background="Transparent">
             <AppBarButton x:Name="ServerStartButton" Label="llama-server を起動" Icon="Play" Click="OnToggleServer"/>
-            <AppBarButton x:Name="ServerSaveButton" Label="設定を保存" Icon="Save" Click="OnSaveServerSettings"/>
+
           </CommandBar>
           <ScrollViewer x:Name="FormScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" SizeChanged="OnFormSizeChanged">
             <StackPanel x:Name="Form" Spacing="16" HorizontalAlignment="Left" Margin="0,0,0,16"/>

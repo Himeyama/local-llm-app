@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace LocalLlm.Gui.Services;
 
-public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites, string? backupDirectory = null, bool allowCommands = false, Func<JsonObject, CancellationToken, Task<string>>? browserTool = null, string? containerExecutable = null, string? containerId = null, Func<ChatQuestion, CancellationToken, Task<ChatQuestionAnswer?>>? askUser = null)
+public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites, string? backupDirectory = null, bool allowCommands = false, Func<JsonObject, CancellationToken, Task<string>>? browserTool = null, string? containerExecutable = null, string? containerId = null, bool compressOutput = false, Func<ChatQuestion, CancellationToken, Task<ChatQuestionAnswer?>>? askUser = null, bool enableSubagent = true)
 {
     private bool IsContainer => containerExecutable != null && containerId != null;
     public string WorkspaceDescription => IsContainer ? "/workspace" : workspace;
@@ -15,6 +15,9 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
     private const int FileLimit = 1024 * 1024;
     private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
         { ".git", ".venv", ".venv-screenshot", ".uv-cache", "node_modules", "bin", "obj", "models", "wan_models", "runtime", "openwebui", "publish", ".aws", ".ssh" };
+
+    public bool EnableSubagent => enableSubagent;
+    public ChatTools CreateSubagentTools() => new(workspace, allowWeb, false, backupDirectory, false, browserTool: null, containerExecutable: containerExecutable, containerId: containerId, compressOutput: compressOutput, enableSubagent: false);
 
     public JsonArray Definitions()
     {
@@ -38,11 +41,14 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
                 ["description"] = "Short, distinct choices in the user's language. Omit Other."
             };
         }
+        if (enableSubagent) Add("subagent", "Delegate a focused, read-only investigation to an independent agent. It receives only the task you provide, uses the same model and workspace, and returns a concise report. Include all necessary context. Use for substantial research where keeping intermediate tool output out of this conversation saves context; do not use for trivial questions.", ("task", "Self-contained investigation task and desired concise findings"));
         Add("list_directory", "List immediate files and directories without reading their contents. Use path '.' for the workspace root. Returns name, workspace-relative path and type, sorted by name. Protected folders and links are excluded. Returns up to 200 entries; if next_offset is not null, use it as offset to retrieve the next page. Prefer this tool to search_files when inspecting a directory's structure.", ("path", "Workspace-relative or absolute directory path within the workspace, or '.' for the root"));
         tools.Last()!["function"]!["parameters"]!["properties"]!["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["description"] = "Optional zero-based pagination offset; defaults to 0" };
         Add("search_files", "Search file paths and UTF-8 text in the selected workspace. Returns relative paths and matching lines. Empty query lists files recursively; use list_directory for immediate directory contents.", ("query", "Literal text or part of filename"));
-        Add("read_file", "Read a UTF-8 text file in the selected workspace (up to 1 MiB). Returns the first 50 lines by default and reports truncation. Set read_all to true to read all lines.", ("path", "Workspace-relative or absolute file path within the workspace"));
+        Add("read_file", "Read a UTF-8 text file in the selected workspace (up to 1 MiB). Returns the first 50 lines by default. Use start_line and max_lines to read only the needed range; set read_all to true to read all lines.", ("path", "Workspace-relative or absolute file path within the workspace"));
         tools.Last()!["function"]!["parameters"]!["properties"]!["read_all"] = new JsonObject { ["type"] = "boolean", ["description"] = "Read all lines instead of the first 50; defaults to false" };
+        tools.Last()!["function"]!["parameters"]!["properties"]!["start_line"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["description"] = "Optional 1-based first line; defaults to 1" };
+        tools.Last()!["function"]!["parameters"]!["properties"]!["max_lines"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 500, ["description"] = "Optional number of lines to read, 1 to 500; defaults to 50" };
         if (allowWrites)
         {
             Add("write_file", "Create or overwrite a UTF-8 text file in the selected workspace. Existing files are backed up in chat-backups before replacement.", ("path", "Workspace-relative or absolute file path within the workspace"), ("content", "Complete new contents"));
@@ -131,19 +137,25 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
         return new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF');
     }
 
-    private static async Task<string> ReadFile(string path, bool readAll, CancellationToken ct)
+    private static async Task<string> ReadFile(string path, bool readAll, int startLine, int maxLines, CancellationToken ct)
     {
+        if (startLine < 1 || maxLines < 1 || maxLines > 500) throw new ArgumentException("start_line は 1 以上、max_lines は 1〜500 を指定してください。");
+        if (readAll && (startLine != 1 || maxLines != 50)) throw new ArgumentException("read_all と行範囲は同時に指定できません。");
         var text = await ReadText(path, ct);
         if (readAll) return text;
-        int lines = 0;
+        int line = 1, start = 0, end = text.Length;
         for (int i = 0; i < text.Length; i++)
         {
             if (text[i] is not ('\r' or '\n')) continue;
             if (text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
-            if (++lines == 50 && i + 1 < text.Length)
-                return text[..(i + 1)] + "\n[50行まで表示しました。残りを読むには read_all: true を指定してください。]";
+            if (line == startLine - 1) start = i + 1;
+            if ((long)line == (long)startLine + maxLines - 1) { end = i + 1; break; }
+            line++;
         }
-        return text;
+        if (startLine > line && start == 0) return "指定した行はファイルの末尾を超えています。";
+        string result = text[start..end];
+        if (end < text.Length) result += $"\n[続きは start_line: {(long)startLine + maxLines} から読めます。]";
+        return result;
     }
 
     private async Task<string> Search(string query, CancellationToken ct)
@@ -207,14 +219,6 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
         string Get(string key) => args[key]?.GetValue<string>() ?? throw new ArgumentException(key + " が必要です。");
         switch (name)
         {
-            case "browser" when allowWeb && browserTool != null: return await browserTool(args, ct);
-            case "execute_command" when allowCommands:
-                var directory = ResolvePath(args["working_directory"]?.GetValue<string>() ?? ".", allowWorkspaceRoot: true);
-                if (!Directory.Exists(directory)) throw new IOException("指定されたディレクトリが存在しません。");
-                return IsContainer
-                    ? await ChatCommandExecution.RunContainerAsync(new ContainerRuntime(containerExecutable!), containerId!, Get("command"), workspace, directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct)
-                    : await ChatCommandExecution.RunAsync(Get("command"), directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct);
-            case "list_directory": return ListDirectory(Get("path"), args["offset"]?.GetValue<int>() ?? 0, ct);
             case ChatQuestion.ToolName when askUser != null:
                 var question = ChatQuestion.Parse(args);
                 var answer = await askUser(question, ct);
@@ -222,8 +226,17 @@ public sealed class ChatTools(string workspace, bool allowWeb, bool allowWrites,
                 return answer == null
                     ? "{\"status\":\"skipped\"}"
                     : new JsonObject { ["status"] = "answered", ["answer"] = answer.Text, ["is_other"] = answer.IsOther }.ToJsonString();
+            case "browser" when allowWeb && browserTool != null: return await browserTool(args, ct);
+            case "execute_command" when allowCommands:
+                var directory = ResolvePath(args["working_directory"]?.GetValue<string>() ?? ".", allowWorkspaceRoot: true);
+                if (!Directory.Exists(directory)) throw new IOException("指定されたディレクトリが存在しません。");
+                var commandResult = IsContainer
+                    ? await ChatCommandExecution.RunContainerAsync(new ContainerRuntime(containerExecutable!), containerId!, Get("command"), workspace, directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct)
+                    : await ChatCommandExecution.RunAsync(Get("command"), directory, args["timeout_seconds"]?.GetValue<int>() ?? 60, ct);
+                return compressOutput ? ChatOutputCompression.CompressCommandResult(commandResult) : commandResult;
+            case "list_directory": return ListDirectory(Get("path"), args["offset"]?.GetValue<int>() ?? 0, ct);
             case "search_files": return await Search(Get("query"), ct);
-            case "read_file": return await ReadFile(ResolvePath(Get("path")), args["read_all"]?.GetValue<bool>() ?? false, ct);
+            case "read_file": return await ReadFile(ResolvePath(Get("path")), args["read_all"]?.GetValue<bool>() ?? false, args["start_line"]?.GetValue<int>() ?? 1, args["max_lines"]?.GetValue<int>() ?? 50, ct);
             case "write_file": return await Write(ResolvePath(Get("path")), Get("content"), ct);
             case "edit_file":
                 if (!allowWrites) throw new IOException("ファイル変更が無効です。");
